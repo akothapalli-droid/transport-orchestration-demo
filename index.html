@@ -1,0 +1,2608 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Transport Orchestration — Celonis Studio</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  body { font-family: 'Inter', -apple-system, sans-serif; margin: 0; font-size: 13px; }
+  ::-webkit-scrollbar { width: 4px; }
+  ::-webkit-scrollbar-thumb { background: #E2E8F0; border-radius: 2px; }
+  input { font-family: inherit; }
+</style>
+</head>
+<body class="bg-white">
+<div id="root"></div>
+
+<script type="text/babel">
+const { useState, useEffect } = React;
+
+// ── Mock data (from src/data/mockData.js) ─────────────────────────
+
+const EXCEPTIONS = [
+  { id:"EX-2026-1847", carrier:"FastFreight GmbH", timestamp:"09:15 UTC", severity:"Critical", workflowState:"Awaiting Approval", title:"Carrier Cancellation — Same-Day, 142 Shipments", affectedShipments:142, lanes:["MUC-FRA","MUC-HAM","MUC-BER"], penaltyExposure:186400, deadline:"11:00 UTC", deadlineUrgent:true, aiConfidence:94, recommendationType:"impact_simulation", recommendationAgent:"Impact Simulation Agent", recommendationText:"Reroute all 142 shipments to AlphaLogistics GmbH (Scenario 1). Additional cost +€12,640 vs penalty avoided €186,400 — net saving €173,760. Full capacity confirmed, OTD 94%.", additionalCost:12640, penaltyAvoided:186400, netSaving:173760, whyBullets:["AlphaLogistics OTD rate: 94% — highest of 3 carriers evaluated","Full capacity for all 142 units confirmed via live carrier portal API","Load consolidation: 48 loads → 34 loads (Cluster A), 28 loads → 19 loads (Cluster B), saving €9,100","MUC-BER shipments deferred to tomorrow — within 72hr pre-approved SLA, saving €14,200","Net additional cost €12,640 vs €186,400 penalty avoided = €173,760 net benefit","Earliest departure 10:30 UTC — 30 min before Customer A hard deadline"], scenarios:[{id:"SCN-1",rank:1,recommended:true,score:94,method:"Load Consolidation",carrier:"AlphaLogistics GmbH",otdRate:94,capacity:"All 142 units",spotPremium:"+€89/unit",totalCost:"+€12,640"},{id:"SCN-2",rank:2,recommended:false,score:78,method:"Spot Tendering",carrier:"SpeedCargo AG",otdRate:97,capacity:"All 142 units",spotPremium:"+€178/unit",totalCost:"+€25,276",overridePrefill:"Override reason: SpeedCargo AG available via spot tender with dedicated fleet — higher OTD guarantee justifies spot premium for a Tier 1 customer deadline.",overrideOutcome:{label:"Override logged — Spot Tendering executing",detail:"SpeedCargo AG instructed via spot tender for all 142 units on MUC-FRA, MUC-HAM, MUC-BER. Departure 10:45 UTC confirmed. Additional cost +€25,276 committed. OTD 97% — dedicated fleet, no consolidation risk.",risk:"Cost difference: +€25,276 vs AlphaLogistics load consolidation +€12,640 — €12,636 above AI recommendation. Higher OTD but lower cost efficiency."}},{id:"SCN-3",rank:3,recommended:false,score:58,method:"Expedite — Air Freight",carrier:"DHL Air Express",otdRate:99,capacity:"142 units (air)",spotPremium:"+€680/unit",totalCost:"+€96,560",overridePrefill:"Override reason: Customer A has escalated — guaranteed same-day delivery required regardless of cost. Approve air freight expedite via DHL Air Express.",overrideOutcome:{label:"Override logged — Air Freight expedite executing",detail:"DHL Air Express instructed for all 142 units. Airside collection MUC cargo terminal 11:30 UTC. Guaranteed next-flight-out delivery to FRA, HAM, BER by 16:00 UTC. Additional cost +€96,560 committed — penalty fully avoided.",risk:"Cost impact: +€96,560 vs load consolidation +€12,640 — €83,920 above AI recommendation. Override logged for finance review."}}] },
+  { id:"EX-2026-1853", carrier:"DirectFreight AG", timestamp:"08:42 UTC", severity:"High", workflowState:"Input Requested", title:"Capacity Shortfall — MUC-HAM, 68 Shipments", affectedShipments:68, lanes:["MUC-HAM"], penaltyExposure:94200, deadline:"12:30 UTC", deadlineUrgent:false, aiConfidence:null, recommendationType:"input_form", recommendationAgent:"Spot Tendering Agent", recommendationText:"NordTrans GmbH has confirmed 42 of 68 units on MUC-HAM. SpeedCargo AG response still pending. To proceed with a split-load arrangement, please confirm the allocation strategy below.", carrierResponses:[{carrier:"NordTrans GmbH",status:"confirmed",detail:"42 units available",time:"08:51"},{carrier:"SpeedCargo AG",status:"awaiting",detail:"capacity request sent",time:null}], inputQuestion:"NordTrans can cover 42 units. How should the remaining 26 units be handled?", inputPrefill:"Approve 42 units to NordTrans GmbH now. Source remaining 26 units via spot market — do not wait for SpeedCargo response. Prioritise on-time delivery over cost.", postSubmitRecommendation:{ agent:"Impact Simulation Agent", confidence:86, text:"Split-load confirmed. 42 units allocated to NordTrans GmbH (MUC-HAM, 10:45 UTC). Remaining 26 units sourced via AlphaLogistics at +€94/unit spot rate. All 68 shipments delivered within SLA. Total additional cost +€6,820 vs €94,200 penalty avoided.", whyBullets:["NordTrans GmbH confirmed 42 units — OTD 89%, departure 10:45 UTC","AlphaLogistics confirmed 26 units at +€94/unit spot — OTD 94%","All 68 shipments arrive within Customer B 12:30 UTC SLA window","Waiting for SpeedCargo risked missing the deadline — spot market faster","Net additional cost €6,820 vs €94,200 penalty exposure = €87,380 net benefit"], netSaving:87380, scenarios:[{id:"SCN-1",rank:1,recommended:true,score:86,method:"Spot Tendering",carrier:"NordTrans (42) + AlphaLogistics (26)",otdRate:91,capacity:"All 68 units",spotPremium:"+€94/unit avg",totalCost:"+€6,820"},{id:"SCN-2",rank:2,recommended:false,score:68,method:"Wait & Monitor",carrier:"NordTrans (42) + await SpeedCargo",otdRate:91,capacity:"42 confirmed · 26 TBC",spotPremium:"+€0",totalCost:"Deadline risk",overridePrefill:"Override reason: SpeedCargo AG is our preferred carrier for this lane — hold 30 min for their response before committing to spot market.",overrideOutcome:{label:"Override logged — holding for SpeedCargo response",detail:"SpeedCargo AG hold timer set: 30 min. NordTrans 42-unit allocation locked in parallel. If SpeedCargo does not confirm by 09:30 UTC, Spot Tendering Agent will auto-trigger for remaining 26 units. Deadline buffer reduced to 45 min.",risk:"Deadline risk: 30-min hold reduces buffer to 45 min before 12:30 UTC SLA. Auto-escalation trigger set."}},{id:"SCN-3",rank:3,recommended:false,score:42,method:"Partial Delivery + Reschedule",carrier:"NordTrans GmbH (42 units)",otdRate:89,capacity:"42 today · 26 tomorrow",spotPremium:"+€0",totalCost:"SLA breach risk",overridePrefill:"Override reason: Customer B has verbally agreed to accept partial delivery today with remainder tomorrow — confirm partial shipment to avoid spot market premium.",overrideOutcome:{label:"Override logged — partial delivery executing",detail:"NordTrans GmbH instructed for 42 units today (MUC-HAM, 10:45 UTC). Remaining 26 units rescheduled to tomorrow morning run. Customer B notification drafted and queued for planner sign-off.",risk:"SLA risk: 26 units outside contractual window — verbal agreement not binding. Customer B formal sign-off required within 2 hours to avoid penalty exposure of €36,400."}}] } },
+  { id:"EX-2026-1861", carrier:"RapidCargo EU", timestamp:"09:33 UTC", severity:"High", workflowState:"In Progress", title:"Pickup Delay — MUC-FRA, 54 Shipments", affectedShipments:54, lanes:["MUC-FRA"], penaltyExposure:42800, deadline:"14:00 UTC", deadlineUrgent:false, aiConfidence:null, recommendationType:"in_progress", recommendationAgent:"Carrier Performance Agent", recommendationText:"Evaluating 6 alternative carriers for MUC-FRA. Estimated completion in 45 seconds." },
+  { id:"EX-2026-1872", carrier:"SpeedCargo AG", timestamp:"09:02 UTC", severity:"High", workflowState:"Awaiting Approval", title:"High Priority Order — Same-Day Insertion, 22 Shipments", affectedShipments:22, lanes:["MUC-FRA","MUC-HAM"], penaltyExposure:38400, deadline:"13:00 UTC", deadlineUrgent:false, aiConfidence:89, recommendationType:"impact_simulation", recommendationAgent:"Impact Simulation Agent", recommendationText:"Insert 22 priority shipments into today's MUC-FRA and MUC-HAM runs via load consolidation. Displaces 8 lower-priority loads to tomorrow — within their 48hr SLA. Net cost +€4,180.", additionalCost:4180, penaltyAvoided:38400, netSaving:34220, whyBullets:["22 shipments flagged as Tier 1 priority by Customer C at 08:58 UTC","SpeedCargo has confirmed spare capacity on both lanes today","8 displaced loads rescheduled to tomorrow — all within 48hr pre-approved SLA","Consolidation saves 6 truck movements: net additional cost only €4,180","Customer C hard deadline 13:00 UTC — 58 min buffer with proposed plan"], scenarios:[{id:"SCN-1",rank:1,recommended:true,score:89,method:"Load Consolidation",carrier:"SpeedCargo AG",otdRate:91,capacity:"All 22 units",spotPremium:"+€190/unit",totalCost:"+€4,180"},{id:"SCN-2",rank:2,recommended:false,score:74,method:"Spot Tendering",carrier:"NordTrans GmbH",otdRate:89,capacity:"All 22 units",spotPremium:"+€218/unit",totalCost:"+€4,796",overridePrefill:"Override reason: SpeedCargo AG capacity is already stretched today — prefer NordTrans GmbH to avoid overloading a single carrier on MUC-FRA/HAM.",overrideOutcome:{label:"Override logged — Spot Tendering via NordTrans GmbH",detail:"NordTrans GmbH instructed for all 22 priority units on MUC-FRA and MUC-HAM. Departure 11:15 UTC confirmed — 105 min buffer before Customer C 13:00 UTC deadline. Additional cost +€4,796 committed.",risk:"Cost difference: +€616 vs AI recommendation. No SLA risk — NordTrans OTD 89% within acceptable range."}},{id:"SCN-3",rank:3,recommended:false,score:48,method:"Defer to Next Day",carrier:"SpeedCargo AG (tomorrow AM)",otdRate:91,capacity:"22 units next day",spotPremium:"+€0",totalCost:"€38,400 penalty risk",overridePrefill:"Override reason: Customer C has agreed to defer to tomorrow AM run — no penalty applies per verbal confirmation. Avoid spot premium entirely.",overrideOutcome:{label:"Override logged — deferral to next-day run",detail:"22 units held for SpeedCargo AG tomorrow AM run (06:00 UTC). Customer C notification drafted. Zero additional freight cost. Penalty waiver requires Customer C written sign-off before 12:00 UTC today.",risk:"Penalty risk: €38,400 exposure remains open until Customer C written confirmation received. Auto-escalation trigger set if sign-off not received by 11:30 UTC."}}] },
+];
+
+// Stub exceptions — fill out the remaining 43 to reach 47 total
+const STUB_CARRIERS   = ['AlphaLogistics GmbH','NordTrans GmbH','SpeedCargo AG','FlexTrans Europe','EuroFreight Ltd','DirectFreight AG','RapidCargo EU'];
+const STUB_TYPES      = ['Carrier Cancellation','Capacity Shortfall','Pickup Delay','High Priority Order'];
+const STUB_LANES      = ['MUC-FRA','MUC-HAM','MUC-BER','MUC-WAW','MUC-VIE','MUC-ZUR','MUC-AMS'];
+const STUB_STATES     = ['Awaiting Approval','In Progress','Input Requested'];
+const STUB_SEVERITIES = ['High','High','High','Medium'];
+function stubEx(n) {
+  const type      = STUB_TYPES[n % STUB_TYPES.length];
+  const carrier   = STUB_CARRIERS[n % STUB_CARRIERS.length];
+  const lane      = STUB_LANES[n % STUB_LANES.length];
+  const ships     = 8 + (n * 7) % 60;
+  const penalty   = (ships * 400) + (n * 300) % 8000;
+  const wfState   = STUB_STATES[n % STUB_STATES.length];
+  const severity  = STUB_SEVERITIES[n % STUB_SEVERITIES.length];
+  const hh        = String(7 + (n % 3)).padStart(2,'0');
+  const mm        = String((n * 7) % 60).padStart(2,'0');
+  return {
+    id: `EX-2026-${1880 + n}`,
+    carrier, severity, wfState,
+    workflowState: wfState,
+    timestamp: `${hh}:${mm} UTC`,
+    title: `${type} — ${lane}, ${ships} Shipments`,
+    affectedShipments: ships,
+    lanes: [lane],
+    penaltyExposure: penalty,
+    deadline: `${String(10 + (n % 5)).padStart(2,'0')}:${mm} UTC`,
+    deadlineUrgent: false,
+    aiConfidence: null,
+    recommendationType: wfState === 'In Progress' ? 'in_progress' : null,
+    recommendationAgent: 'Triage Agent',
+    recommendationText: `Analysing ${ships} shipments on ${lane}. Carrier outreach pending.`,
+  };
+}
+const EXCEPTION_STUBS = Array.from({length:43}, (_, i) => stubEx(i));
+
+const KPI = { openExceptions:47, penaltyExposure:284000, shipmentsAffected:312, resolvedToday:0 };
+
+const AGENTS = [
+  { id:"trigger",           label:"Exception Identified",       role:"Auto-detection via PI Graph",     type:"system", status:"complete", tags:["SAP TM","EDI"],               duration:"0s",    startedAt:"09:15:02", completedAt:"09:15:02", input:"Raw EDI cancellation signal from FastFreight GmbH",             output:"Exception EX-2026-1847 created. Triage Agent triggered.",                                                                                                          parallel:false },
+  { id:"triage",            label:"Exception Triage Agent",     role:"Traffic Controller",              type:"ai",     status:"complete", tags:["SAP TM","EDI","PI Graph"],    duration:"0.6s",  startedAt:"09:15:02", completedAt:"09:15:08", input:"EDI cancellation: FastFreight GmbH, 3 lanes, same-day",         output:"Severity: Critical · Capacity Loss · 14 shipments · €14,400 penalty · Deadline 11:00 UTC",                                                                          parallel:false },
+  { id:"carrier-performance",label:"Carrier Performance Agent", role:"Reliability Expert",             type:"ai",     status:"complete", tags:["PI Graph","TMS"],             duration:"48s",   startedAt:"09:15:10", completedAt:"09:16:30", input:"FastFreight GmbH · MUC-FRA, MUC-HAM, MUC-BER · 90-day history",output:"FastFreight OTD 71.2% — BELOW threshold. AlphaLogistics 94%, SpeedCargo 91%, EuroFreight 89%",                                                                    parallel:true },
+  { id:"order-sla",         label:"Order SLA Agent",            role:"SLA Expert",                     type:"ai",     status:"complete", tags:["SAP ERP","PI Graph"],         duration:"48s",   startedAt:"09:15:10", completedAt:"09:16:31", input:"14 shipment IDs · ERP SLA commitments",                        output:"Critical: 6 ships Customer A €14,400 · Moderate: 5 ships · Low: 3 ships 72hr pre-approved",                                                                        parallel:true },
+  { id:"additional-input",  label:"Additional Input Form",      role:"Auto-generated carrier outreach", type:"system", status:"complete", tags:["Email","EDI"],                duration:"6 min", startedAt:"09:16:31", completedAt:"09:24:11", input:"Data gap: partial capacity availability unknown",              output:"Sent to FastFreight 09:16:31. Response 09:24:11: no capacity available today",                                                                                    parallel:false, conditional:true },
+  { id:"spot-tendering",    label:"Spot Tendering Agent",       role:"Sourcing Expert",                type:"ai",     status:"complete", tags:["Carrier APIs","PI Graph"],    duration:"62s",   startedAt:"09:24:12", completedAt:"09:25:14", input:"Lanes MUC-FRA/HAM/BER · Priority Critical · Blacklist FastFreight",output:"AlphaLogistics +€87/unit all lanes 10:30 · EuroFreight +€68/unit 2 lanes · SpeedCargo +€241/unit",                                                                parallel:true },
+  { id:"load-consolidation",label:"Load Consolidation Agent",  role:"Optimization Expert",            type:"ai",     status:"complete", tags:["PI Graph","SAP TM"],          duration:"62s",   startedAt:"09:24:12", completedAt:"09:25:14", input:"14 disrupted shipments · destination clusters · capacity constraints",output:"Cluster A 6→4 loads €620 · Cluster B 3→2 loads €290 · Berlin defer €1,100 · Total €2,010",                                                                    parallel:false },
+  { id:"shipment-expedite", label:"Shipment Expedite Agent",   role:"Priority Routing Expert",        type:"ai",     status:"complete", tags:["SAP TM","PI Graph"],          duration:"18s",   startedAt:"09:25:14", completedAt:"09:25:32", input:"Tier 1 shipments flagged for expedite · MUC-FRA, MUC-HAM · SLA breach < 4h", output:"6 shipments flagged · air-freight add-on available +€210/unit · express pickup 10:00 UTC",                                                                parallel:false },
+  { id:"impact-simulation", label:"Impact Simulation Agent",   role:"Scenario Expert",                type:"ai",     status:"complete", tags:["PI Graph","SAP ERP"],         duration:"23s",   startedAt:"09:25:32", completedAt:"09:25:55", input:"3 carrier options · 2 consolidation clusters · 6 expedite candidates · SLA priorities", output:"Scenario 1 AlphaLogistics Score 94★ +€1,218 · Scenario 2 Score 71 +€3,360 · Scenario 3 Score 68 +€1,330",                                                        parallel:false },
+  { id:"approval",          label:"Planner Approval",          role:"Human-in-the-Loop",              type:"human",  status:"awaiting", tags:["Transport Exceptions"],        duration:null,    startedAt:"09:25:37", completedAt:null,        input:"3 ranked scenarios with full cost-benefit data",               output:"Pending — Sarah Chen",                                                                                                                                              parallel:false },
+  { id:"execution",         label:"Automated Execution",       role:"Write-back & Communication",     type:"system", status:"pending",  tags:["SAP TM","SAP ERP","Email"],   duration:null,    startedAt:null,       completedAt:null,        input:"Approved scenario",                                            output:"Transport order · Customer notifications · Finance accrual",                                                                                                        parallel:false },
+  { id:"carrier-outreach",  label:"Carrier Outreach",          role:"Email & EDI to carrier",         type:"system", status:"pending",  tags:["Email","EDI"],                duration:null,    startedAt:null,       completedAt:null,        input:"Approved scenario + carrier contact details",                  output:"Capacity confirmation request sent · 15 min SLA window",                                                                                                           parallel:false },
+  { id:"writeback",         label:"Write Back",                role:"System update & notification",   type:"system", status:"pending",  tags:["SAP TM","SAP ERP","Email"],   duration:null,    startedAt:null,       completedAt:null,        input:"Carrier acceptance confirmed",                                 output:"Transport order updated · Customer notifications sent · Finance accrual posted",                                                                                    parallel:false }
+];
+
+
+const RUN_LOG = [
+  { time:"09:15:02", status:"complete", text:"Detection triggered — FastFreight GmbH cancellation on MUC-FRA, MUC-HAM, MUC-BER" },
+  { time:"09:15:08", status:"complete", text:"Triage complete — Critical · €14,400 · Deadline 11:00 UTC" },
+  { time:"09:15:10", status:"complete", text:"Carrier Performance Agent + Order SLA Agent triggered in parallel" },
+  { time:"09:16:30", status:"complete", text:"Both parallel agents complete — €14,400 exposure confirmed" },
+  { time:"09:16:31", status:"complete", text:"Additional Input Form sent to FastFreight GmbH" },
+  { time:"09:24:11", status:"complete", text:"FastFreight response — no capacity available today" },
+  { time:"09:24:12", status:"complete", text:"Spot Tendering + Load Consolidation triggered in parallel" },
+  { time:"09:25:14", status:"complete", text:"Both parallel agents complete — €2,010 saving identified" },
+  { time:"09:25:37", status:"complete", text:"Impact Simulation complete — Score 94 top scenario" },
+  { time:"09:25:37", status:"running",  text:"Final Approval — awaiting Sarah Chen" },
+  { time:null,       status:"pending",  text:"Execution — pending approval" },
+];
+
+const ENGINE_CONFIG = {
+  triggerConditions: [
+    { label:"Carrier cancellation", value:"Enabled", type:"badge-green" },
+    { label:"Delay threshold",      value:"> 2h",    type:"text" },
+    { label:"SLA breach risk",      value:"> 70%",   type:"text" },
+    { label:"Customs flag",         value:"Enabled", type:"badge-green" },
+    { label:"Min penalty exposure", value:"≥ €500",  type:"text" },
+  ],
+  scoringWeights: [
+    { label:"OTD performance",   value:35 },
+    { label:"Capacity fit",      value:25 },
+    { label:"Cost premium",      value:25 },
+    { label:"SLA risk reduction",value:15 },
+  ],
+  escalationRules: [
+    { label:"Auto-approve if score", value:"≥ 95" },
+    { label:"Human timeout",         value:"60 min" },
+    { label:"Escalate to",           value:"Ops Manager" },
+    { label:"Override audit",        value:"Always logged" },
+    { label:"Max scenarios",         value:"3" },
+  ],
+};
+
+const DECISION_INTEL_BY_TYPE = {
+  "Carrier Cancellation": {
+    outcomes: { accepted:142, overridden:18, escalated:7 },
+    metrics:  { totalDecisions:167, avgResolution:4.2, avgSaving:148.4, successRate:94 },
+    recent: [
+      { id:"EX-2026-1821", outcome:"Accepted",  saving:168200, carrier:"AlphaLogistics" },
+      { id:"EX-2026-1804", outcome:"Accepted",  saving:142800, carrier:"AlphaLogistics" },
+      { id:"EX-2026-1789", outcome:"Overridden",detail:"Manual: DirectFreight AG selected" },
+      { id:"EX-2026-1763", outcome:"Accepted",  saving:186400, carrier:"AlphaLogistics" },
+    ],
+  },
+  "Capacity Shortfall": {
+    outcomes: { accepted:98, overridden:24, escalated:11 },
+    metrics:  { totalDecisions:133, avgResolution:6.8, avgSaving:86.2, successRate:85 },
+    recent: [
+      { id:"EX-2026-1851", outcome:"Accepted",  saving:94200,  carrier:"NordTrans GmbH" },
+      { id:"EX-2026-1836", outcome:"Overridden",detail:"Manual: Split load across 3 carriers" },
+      { id:"EX-2026-1812", outcome:"Accepted",  saving:71600,  carrier:"SpeedCargo AG" },
+      { id:"EX-2026-1798", outcome:"Escalated", detail:"Escalated to Ops Manager" },
+    ],
+  },
+  "Pickup Delay": {
+    outcomes: { accepted:214, overridden:38, escalated:9 },
+    metrics:  { totalDecisions:261, avgResolution:2.1, avgSaving:34.8, successRate:91 },
+    recent: [
+      { id:"EX-2026-1858", outcome:"Accepted",  saving:42800,  carrier:"RapidCargo EU" },
+      { id:"EX-2026-1843", outcome:"Accepted",  saving:38400,  carrier:"AlphaLogistics" },
+      { id:"EX-2026-1827", outcome:"Overridden",detail:"Planner rescheduled pickup window" },
+      { id:"EX-2026-1810", outcome:"Accepted",  saving:51200,  carrier:"FlexTrans Europe" },
+    ],
+  },
+  "High Priority Order": {
+    outcomes: { accepted:76, overridden:19, escalated:8 },
+    metrics:  { totalDecisions:103, avgResolution:5.2, avgSaving:31.4, successRate:87 },
+    recent: [
+      { id:"EX-2026-1868", outcome:"Accepted",  saving:38400,  carrier:"SpeedCargo AG" },
+      { id:"EX-2026-1852", outcome:"Accepted",  saving:29600,  carrier:"NordTrans GmbH" },
+      { id:"EX-2026-1839", outcome:"Overridden",detail:"Planner manually adjusted load plan" },
+      { id:"EX-2026-1819", outcome:"Accepted",  saving:34200,  carrier:"SpeedCargo AG" },
+    ],
+  },
+};
+
+const VALUE_TRACKING = {
+  kpis: { penaltyAvoided:2840000, exposureAtRisk:284000, netValueDelivered:2480000, avgResolutionMin:18 },
+  monthly: [
+    { month:"Nov", avoided:2420000, cost:186000 },
+    { month:"Dec", avoided:3180000, cost:244000 },
+    { month:"Jan", avoided:2760000, cost:212000 },
+    { month:"Feb", avoided:3540000, cost:272000 },
+    { month:"Mar", avoided:2980000, cost:228000 },
+    { month:"Apr", avoided:2840000, cost:218000 },
+  ],
+  timeline: [
+    { time:"07:12", title:"Exception Detected",    sub:"FastFreight GmbH · 142 shipments",         badge:"Auto-detected",  color:"blue"  },
+    { time:"07:14", title:"Triage Complete",        sub:"Critical · €186,400 penalty exposure",     badge:"High Priority",  color:"amber" },
+    { time:"07:16", title:"Alternatives Sourced",   sub:"3 carriers · AlphaLogistics ranked #1",   badge:"3 carriers",     color:"gray"  },
+    { time:"07:19", title:"Scenarios Ranked",       sub:"Impact Simulation complete · Score 94",   badge:"Score 94",       color:"blue"  },
+    { time:"09:31", title:"Approved by Sarah Chen", sub:"Scenario 1 · AlphaLogistics confirmed",   badge:"Resolved ✓",     color:"green" },
+  ],
+  outcomes: { accepted:605, overridden:106, escalated:38 },
+  otd:      { current:88.7, target:92, delta:-3.3 },
+  period:   { resolved:682, inFlight:47, avgResolution:18, escalations:38 },
+};
+
+// ── useCountUp ────────────────────────────────────────────────────
+// Animates a numeric value from 0 to `target` over `duration` ms on mount.
+// Returns the formatted string to display, preserving any prefix/suffix.
+function useCountUp(formattedValue, duration = 900) {
+  const [display, setDisplay] = React.useState(formattedValue);
+  React.useEffect(() => {
+    // Extract numeric part: handle €2.84M, €218k, 682, 89%, 11.4×, 18
+    const match = formattedValue.match(/^([^0-9]*)([0-9]+\.?[0-9]*)([^0-9]*)$/);
+    if (!match) { setDisplay(formattedValue); return; }
+    const [, pre, numStr, post] = match;
+    const target = parseFloat(numStr);
+    const decimals = (numStr.includes('.') ? numStr.split('.')[1].length : 0);
+    const start = performance.now();
+    let raf;
+    const step = now => {
+      const p = Math.min((now - start) / duration, 1);
+      // ease-out cubic
+      const eased = 1 - Math.pow(1 - p, 3);
+      const val = (target * eased).toFixed(decimals);
+      setDisplay(pre + val + post);
+      if (p < 1) raf = requestAnimationFrame(step);
+      else setDisplay(formattedValue);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [formattedValue]);
+  return display;
+}
+
+function AnimatedKpiValue({ value }) {
+  const display = useCountUp(value);
+  return <>{display}</>;
+}
+
+// Returns a 0→1 eased progress value that runs once on mount over `duration` ms.
+function useChartProgress(duration = 800) {
+  const [progress, setProgress] = React.useState(0);
+  React.useEffect(() => {
+    const start = performance.now();
+    let raf;
+    const step = now => {
+      const p = Math.min((now - start) / duration, 1);
+      const eased = 1 - Math.pow(1 - p, 3);
+      setProgress(eased);
+      if (p < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  return progress;
+}
+
+// ── Icons ─────────────────────────────────────────────────────────
+
+const Svg = ({ children, size=16, className='', ...p }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className={className} {...p}>
+    {children}
+  </svg>
+);
+
+const IcoLayoutGrid = ({size=16}) => <Svg size={size}><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></Svg>;
+const IcoGitBranch = ({size=16}) => <Svg size={size}><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></Svg>;
+const IcoGift = ({size=16}) => <Svg size={size}><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></Svg>;
+const IcoSliders = ({size=16}) => <Svg size={size}><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2.2" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="2.2" fill="currentColor" stroke="none"/><circle cx="9" cy="18" r="2.2" fill="currentColor" stroke="none"/></Svg>;
+const IcoSearch = ({size=16}) => <Svg size={size}><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></Svg>;
+const IcoHelpCircle = ({size=16}) => <Svg size={size}><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><circle cx="12" cy="17" r=".5" fill="currentColor"/></Svg>;
+const IcoBell = ({size=16}) => <Svg size={size}><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></Svg>;
+const IcoBookmark = ({size=16}) => <Svg size={size}><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></Svg>;
+const IcoShare = ({size=16}) => <Svg size={size}><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></Svg>;
+const IcoSettings = ({size=16}) => <Svg size={size}><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></Svg>;
+const IcoInfo = ({size=14}) => <Svg size={size}><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></Svg>;
+const IcoClock = ({size=13, className=''}) => <Svg size={size} className={className}><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></Svg>;
+const IcoChevronDown = ({size=14, className=''}) => <Svg size={size} className={className}><polyline points="6 9 12 15 18 9"/></Svg>;
+const IcoCheck      = ({size=14}) => <Svg size={size}><polyline points="20 6 9 17 4 12"/></Svg>;
+const IcoPencil     = ({size=14}) => <Svg size={size}><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></Svg>;
+const IcoZap        = ({size=20}) => <Svg size={size}><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></Svg>;
+const IcoLightning  = ({size=20}) => <Svg size={size}><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></Svg>;
+const IcoBarChart   = ({size=20}) => <Svg size={size}><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></Svg>;
+const IcoUser       = ({size=20}) => <Svg size={size}><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></Svg>;
+const IcoArrows     = ({size=20}) => <Svg size={size}><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></Svg>;
+const IcoFileText   = ({size=20}) => <Svg size={size}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></Svg>;
+
+// ── Constants ─────────────────────────────────────────────────────
+
+const ASSET_ITEMS = [
+  { key:'config',        label:'Overview' },
+  { key:'exceptions',    label:'Cockpit' },
+  { key:'orchestration', label:'Configuration' },
+  { key:'valuetracking', label:'Value Tracking' },
+];
+
+const VIEW_LABELS = {
+  exceptions:    'Cockpit',
+  orchestration: 'Configuration',
+  config:        'Overview',
+  valuetracking: 'Value Tracking',
+};
+
+// ── Helpers ───────────────────────────────────────────────────────
+
+function Tip({ show, text, children }) {
+  return (
+    <div className="relative">
+      {children}
+      {show && (
+        <div className="absolute top-full left-0 mt-2 z-50 w-72 bg-gray-900 text-white text-xs rounded-lg px-3 py-2.5 shadow-xl leading-relaxed">
+          {text}
+          <div className="absolute -top-1 left-4 w-2 h-2 bg-gray-900 rotate-45" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Toast ─────────────────────────────────────────────────────────
+
+function Toast({ show, onDismiss, ex }) {
+  useEffect(() => {
+    if (!show) return;
+    const t = setTimeout(onDismiss, 5000);
+    return () => clearTimeout(t);
+  }, [show]);
+
+  if (!show || !ex) return null;
+  const saving = ex.netSaving || ex.penaltyAvoided || 0;
+  return (
+    <div className="fixed top-4 right-4 z-50 bg-green-600 text-white rounded-lg px-4 py-3 shadow-lg text-sm max-w-sm leading-relaxed">
+      ✓ {ex.affectedShipments} transport orders created in SAP TM · Customer notified · Finance accrual posted · €{saving.toLocaleString()} saved · Resolution time: 16 minutes
+    </div>
+  );
+}
+
+// ── Exception View ────────────────────────────────────────────────
+
+function SeverityBadge({ severity }) {
+  const cls = severity === 'Critical'
+    ? 'bg-red-100 text-red-700'
+    : severity === 'High'
+      ? 'bg-amber-100 text-amber-700'
+      : 'bg-gray-100 text-gray-700';
+  return (
+    <span className={`${cls} px-2 py-0.5 text-xs font-medium rounded flex-shrink-0`}>
+      {severity}
+    </span>
+  );
+}
+
+function WorkflowBadge({ state }) {
+  const cls = state === 'Awaiting Approval'
+    ? 'bg-gray-100 text-gray-700 border border-gray-300'
+    : state === 'Input Requested'
+      ? 'bg-amber-50 text-amber-600 border border-amber-200'
+      : 'bg-gray-100 text-gray-500';
+  return (
+    <span className={`${cls} px-2 py-0.5 text-xs rounded flex-shrink-0`}>
+      {state}
+    </span>
+  );
+}
+
+
+function ScenarioCards({ scenarios, isResolved, onApprove }) {
+  const [selectedRank, setSelectedRank] = React.useState(1);
+  const [mode, setMode] = React.useState('idle'); // 'idle' | 'override' | 'overridden'
+  const [overrideText, setOverrideText] = React.useState('');
+
+  const selected = scenarios.find(s => s.rank === selectedRank);
+
+  React.useEffect(() => {
+    if (mode === 'override') setOverrideText(selected?.overridePrefill || '');
+  }, [mode, selectedRank]);
+
+  const approveLabel = selected
+    ? `Approve Option ${selected.rank} — ${selected.carrier.split(' ')[0]}${selected.carrier.split(' ')[1] ? ' ' + selected.carrier.split(' ')[1] : ''}`
+    : 'Approve';
+
+  return (
+    <div>
+      <div className="grid grid-cols-3 gap-3 mb-4">
+        {scenarios.map(s => {
+          const isSelected = s.rank === selectedRank;
+          const scoreColor = s.score >= 90 ? '#059669' : s.score >= 75 ? '#2563EB' : '#9CA3AF';
+          const borderCls = isSelected
+            ? (s.recommended ? 'border-green-400 bg-green-50' : 'border-blue-400 bg-blue-50')
+            : (s.recommended ? 'border-green-200 bg-green-50' : 'border-gray-200 bg-white');
+          return (
+            <div
+              key={s.id}
+              onClick={() => { if (!isResolved && mode === 'idle') { setSelectedRank(s.rank); } }}
+              className={`border rounded-lg p-3 transition-all ${borderCls} ${!isResolved && mode === 'idle' ? 'cursor-pointer hover:shadow-sm' : ''}`}
+              style={isSelected && !s.recommended ? {boxShadow:'0 0 0 2px #3B82F6'} : isSelected ? {boxShadow:'0 0 0 2px #16A34A'} : {}}
+            >
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-xs text-gray-400 uppercase tracking-wide font-medium">Option {s.rank}</span>
+                {s.recommended
+                  ? <span className="bg-green-600 text-white text-xs rounded px-2 py-0.5 font-medium">★ Recommended</span>
+                  : isSelected
+                    ? <span className="bg-blue-600 text-white text-xs rounded px-2 py-0.5 font-medium">Selected</span>
+                    : null
+                }
+              </div>
+              {s.method && (
+                <div className="text-xs font-semibold text-indigo-600 uppercase tracking-wide mb-1">{s.method}</div>
+              )}
+              <div className="text-sm font-semibold text-gray-900 mb-3">{s.carrier}</div>
+              <div className="space-y-1.5">
+                <div className="flex justify-between text-xs">
+                  <span className="text-gray-500">OTD Rate</span>
+                  <span className={`font-medium ${s.otdRate >= 90 ? 'text-green-600' : s.otdRate >= 80 ? 'text-amber-600' : s.otdRate ? 'text-red-500' : 'text-gray-400'}`}>{s.otdRate ? s.otdRate + '%' : '—'}</span>
+                </div>
+                <div className="flex justify-between text-xs">
+                  <span className="text-gray-500">Capacity</span>
+                  <span className="font-medium text-gray-700">{s.capacity}</span>
+                </div>
+                <div className="flex justify-between text-xs">
+                  <span className="text-gray-500">
+                    {s.method && s.method.includes('Consolidation') ? 'Cost per Unit'
+                      : s.method && s.method.includes('Air') ? 'Air Premium'
+                      : 'Spot Premium'}
+                  </span>
+                  <span className="font-medium text-gray-700">{s.spotPremium}</span>
+                </div>
+                <div className="flex justify-between text-xs">
+                  <span className="text-gray-500">Total Cost</span>
+                  <span className={`font-semibold ${s.rank === 1 ? 'text-green-600' : s.rank === 2 ? 'text-red-500' : 'text-gray-700'}`}>{s.totalCost}</span>
+                </div>
+              </div>
+              <div className="mt-3 pt-2 border-t border-gray-200">
+                <div className="h-1.5 bg-gray-200 rounded-full overflow-hidden mb-1">
+                  <div className="h-full rounded-full" style={{ width:`${s.score}%`, background: scoreColor }} />
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-xs text-gray-400">AI Score</span>
+                  <span className="text-sm font-bold" style={{ color: scoreColor }}>{s.score}/100</span>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Impact panel — updates per selected option */}
+      {!isResolved && mode === 'idle' && selected && selected.rank !== 1 && selected.overrideOutcome && (
+        <div className="bg-blue-50 border-l-4 border-blue-500 rounded-r-lg px-4 py-3 mb-4">
+          <div className="text-xs font-bold text-blue-700 uppercase tracking-wide mb-2">
+            Option {selected.rank} Impact — {selected.method}
+          </div>
+          <div className="flex gap-4 mb-2">
+            <div className="flex gap-1.5 items-center text-xs">
+              <span className="text-gray-500">Carrier:</span>
+              <span className="font-semibold text-gray-800">{selected.carrier}</span>
+            </div>
+            <div className="flex gap-1.5 items-center text-xs">
+              <span className="text-gray-500">OTD:</span>
+              <span className={`font-semibold ${selected.otdRate >= 90 ? 'text-green-600' : selected.otdRate >= 80 ? 'text-amber-600' : 'text-red-500'}`}>{selected.otdRate}%</span>
+            </div>
+            <div className="flex gap-1.5 items-center text-xs">
+              <span className="text-gray-500">Total Cost:</span>
+              <span className="font-semibold text-red-600">{selected.totalCost}</span>
+            </div>
+          </div>
+          <p className="text-sm text-gray-800 leading-relaxed mb-2">{selected.overrideOutcome.detail}</p>
+          <div className="flex items-start gap-1.5 pt-2 border-t border-blue-200">
+            <span className="text-xs font-semibold text-amber-600 flex-shrink-0 mt-0.5">Risk:</span>
+            <p className="text-xs text-amber-700 leading-relaxed">{selected.overrideOutcome.risk}</p>
+          </div>
+        </div>
+      )}
+
+      {isResolved ? (
+        <div className="flex items-start gap-3 bg-green-50 border border-green-200 rounded-lg px-4 py-3">
+          <div className="w-5 h-5 rounded-full bg-green-500 flex items-center justify-center flex-shrink-0 mt-0.5">
+            <IcoCheck size={11} />
+          </div>
+          <div>
+            <div className="text-sm font-semibold text-green-700">Resolved at 09:31 UTC — AlphaLogistics GmbH confirmed</div>
+            <div className="text-xs text-green-600 mt-0.5">142 transport orders created · Customer A notified · Finance accrual posted · €173,760 saved</div>
+          </div>
+        </div>
+      ) : mode === 'overridden' ? (
+        <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3">
+          <div className="flex items-center gap-2 mb-1">
+            <span className="text-xs font-bold text-amber-700 uppercase tracking-wide">
+              {selected?.overrideOutcome?.label}
+            </span>
+          </div>
+          <p className="text-sm text-gray-700 leading-relaxed mb-2">{selected?.overrideOutcome?.detail}</p>
+          <p className="text-xs text-amber-700 border-t border-amber-200 pt-2">{selected?.overrideOutcome?.risk}</p>
+        </div>
+      ) : mode === 'override' ? (
+        <div className="border border-gray-200 rounded-lg px-4 py-3 bg-gray-50">
+          <div className="text-xs font-semibold text-gray-700 mb-2 uppercase tracking-wide">Override — Option {selectedRank}</div>
+          <div className="text-xs text-gray-500 mb-2">Provide a reason for overriding the AI recommendation. This will be logged for audit.</div>
+          <textarea
+            value={overrideText}
+            onChange={e => setOverrideText(e.target.value)}
+            rows={3}
+            className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm text-gray-800 bg-white resize-none focus:outline-none focus:border-gray-500 focus:ring-1 focus:ring-gray-400 leading-relaxed"
+          />
+          <div className="flex gap-2 mt-2">
+            <button
+              onClick={() => setMode('overridden')}
+              disabled={!overrideText.trim()}
+              className="bg-amber-600 hover:bg-amber-700 disabled:opacity-40 text-white rounded px-4 py-1.5 text-sm font-medium transition-colors"
+            >
+              Confirm Override
+            </button>
+            <button
+              onClick={() => setMode('idle')}
+              className="border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 rounded px-3 py-1.5 text-sm transition-colors"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex items-center gap-2">
+          <button
+            onClick={selectedRank === 1 ? onApprove : () => setMode('override')}
+            className={`text-white rounded px-4 py-2 text-sm font-medium transition-colors ${selectedRank === 1 ? 'bg-green-600 hover:bg-green-700' : 'bg-amber-600 hover:bg-amber-700'}`}
+          >
+            {selectedRank === 1 ? approveLabel : `Select Option ${selectedRank} — ${selected?.method || ''}`}
+          </button>
+          {selectedRank === 1 && (
+            <button
+              onClick={() => setMode('override')}
+              className="border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 rounded px-3 py-2 text-sm transition-colors"
+            >
+              Override
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function InputFormBanner({ ex, onApprove }) {
+  const [submitted, setSubmitted] = React.useState(false);
+  const [text, setText] = React.useState(ex.inputPrefill || '');
+  const rec = ex.postSubmitRecommendation;
+
+  if (submitted && rec) {
+    return (
+      <>
+        <div className="bg-gray-50 border-l-4 border-gray-800 rounded-r-lg px-4 py-3 mb-4">
+          <div className="flex items-center gap-2 mb-2">
+            <span className="text-xs font-bold text-gray-700 uppercase tracking-wide">{rec.agent}</span>
+            {rec.confidence && (
+              <span className="bg-green-100 text-green-700 text-xs rounded-full px-2 py-0.5 font-medium">
+                {rec.confidence}% confidence
+              </span>
+            )}
+          </div>
+          <p className="text-sm text-gray-700 leading-relaxed mb-2">{rec.text}</p>
+          {rec.whyBullets && (
+            <ul className="space-y-1 mb-2">
+              {rec.whyBullets.map((b, i) => (
+                <li key={i} className="flex items-start gap-2 text-xs text-gray-600">
+                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-gray-500 flex-shrink-0 mt-1.5" />
+                  {b}
+                </li>
+              ))}
+            </ul>
+          )}
+          {rec.netSaving > 0 && (
+            <div className="text-sm pt-2 border-t border-gray-200">
+              Net saving locked in: <span className="font-semibold text-green-600">€{rec.netSaving.toLocaleString()}</span>
+            </div>
+          )}
+        </div>
+        {rec.scenarios && (
+          <ScenarioCards scenarios={rec.scenarios} isResolved={false} onApprove={onApprove} />
+        )}
+      </>
+    );
+  }
+
+  return (
+    <div className="bg-amber-50 border-l-4 border-amber-500 rounded-r-lg px-4 py-3 mb-4">
+      <div className="flex items-center gap-2 mb-2">
+        <span className="text-xs font-bold text-amber-700 uppercase tracking-wide">Input Requested — {ex.recommendationAgent}</span>
+      </div>
+      <p className="text-sm text-gray-700 leading-relaxed mb-3">{ex.recommendationText}</p>
+      {ex.carrierResponses && (
+        <div className="space-y-1.5 mb-4">
+          {ex.carrierResponses.map((r, i) => (
+            <div key={i} className="flex items-center justify-between text-xs">
+              <span className="font-medium text-gray-700">{r.carrier}</span>
+              <span className="text-gray-400 mx-2">·</span>
+              <span className="text-gray-500 flex-1">{r.detail}</span>
+              {r.status === 'confirmed'
+                ? <span className="bg-green-100 text-green-700 rounded px-2 py-0.5 font-medium">✓ Received {r.time}</span>
+                : <span className="bg-amber-100 text-amber-700 rounded px-2 py-0.5">⏳ Awaiting</span>
+              }
+            </div>
+          ))}
+        </div>
+      )}
+      {ex.inputQuestion && (
+        <div className="border-t border-amber-200 pt-3">
+          <div className="text-xs font-semibold text-amber-800 mb-2">{ex.inputQuestion}</div>
+          <textarea
+            value={text}
+            onChange={e => setText(e.target.value)}
+            rows={3}
+            className="w-full border border-amber-300 rounded-lg px-3 py-2 text-sm text-gray-800 bg-white resize-none focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-400 leading-relaxed"
+          />
+          <div className="flex gap-2 mt-2">
+            <button
+              onClick={() => setSubmitted(true)}
+              disabled={!text.trim()}
+              className="bg-amber-600 hover:bg-amber-700 disabled:opacity-40 text-white rounded px-4 py-1.5 text-sm font-medium transition-colors"
+            >
+              Submit
+            </button>
+            <button
+              onClick={() => setText('')}
+              className="border border-amber-300 bg-white hover:bg-amber-50 text-amber-700 rounded px-3 py-1.5 text-sm transition-colors"
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RecommendationBanner({ ex, isResolved, onApprove }) {
+  const type = ex.recommendationType;
+
+  if (!type) {
+    const state = ex.workflowState;
+    if (state === 'Awaiting Approval') {
+      return (
+        <div className="bg-gray-50 border-l-4 border-gray-800 rounded-r-lg px-4 py-3 mb-4">
+          <div className="text-xs font-bold text-gray-700 uppercase tracking-wide mb-1">Awaiting Planner Approval</div>
+          <p className="text-sm text-gray-500">Scenario analysis complete. Review and approve to proceed.</p>
+        </div>
+      );
+    }
+    if (state === 'Input Requested') {
+      return (
+        <div className="bg-amber-50 border-l-4 border-amber-400 rounded-r-lg px-4 py-3 mb-4">
+          <div className="text-xs font-bold text-amber-700 uppercase tracking-wide mb-1">Input Requested</div>
+          <p className="text-sm text-amber-800">Additional information required before the engine can proceed.</p>
+        </div>
+      );
+    }
+    return (
+      <div className="bg-gray-50 border-l-4 border-gray-200 rounded-r-lg px-4 py-3 mb-4">
+        <div className="flex items-center gap-2">
+          <svg width="12" height="12" viewBox="0 0 12 12" style={{flexShrink:0}}>
+            <circle cx="6" cy="6" r="5" fill="none" stroke="#D1D5DB" strokeWidth="1.5"/>
+            <path d="M6 1 A5 5 0 0 1 11 6" fill="none" stroke="#6B7280" strokeWidth="1.5" strokeLinecap="round">
+              <animateTransform attributeName="transform" type="rotate" from="0 6 6" to="360 6 6" dur="1s" repeatCount="indefinite"/>
+            </path>
+          </svg>
+          <p className="text-sm text-gray-400">Analysis in progress — details pending.</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (type === 'impact_simulation') {
+    return (
+      <div className="bg-gray-50 border-l-4 border-gray-800 rounded-r-lg px-4 py-3 mb-4">
+        <div className="flex items-center gap-2 mb-2">
+          <span className="text-xs font-bold text-gray-700 uppercase tracking-wide">
+            {ex.recommendationAgent}
+          </span>
+          {ex.aiConfidence && (
+            <span className="bg-green-100 text-green-700 text-xs rounded-full px-2 py-0.5 font-medium">
+              {ex.aiConfidence}% confidence
+            </span>
+          )}
+        </div>
+        <p className="text-sm text-gray-700 leading-relaxed mb-2">{ex.recommendationText}</p>
+        {ex.whyBullets && (
+          <ul className="space-y-1 mb-2">
+            {ex.whyBullets.map((b, i) => (
+              <li key={i} className="flex items-start gap-2 text-xs text-gray-600">
+                <span className="inline-block w-1.5 h-1.5 rounded-full bg-gray-500 flex-shrink-0 mt-1.5" />
+                {b}
+              </li>
+            ))}
+          </ul>
+        )}
+        {ex.netSaving > 0 && (
+          <div className="text-sm pt-2 border-t border-gray-200">
+            Net saving locked in:{' '}
+            <span className="font-semibold text-green-600">€{ex.netSaving.toLocaleString()}</span>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (type === 'input_form') {
+    return <InputFormBanner ex={ex} onApprove={onApprove} />;
+  }
+
+  return (
+    <div className="bg-gray-50 border-l-4 border-gray-300 rounded-r-lg px-4 py-3 mb-4">
+      <div className="flex items-center gap-2 mb-2">
+        <svg width="12" height="12" viewBox="0 0 12 12" style={{flexShrink:0}}>
+          <circle cx="6" cy="6" r="5" fill="none" stroke="#D1D5DB" strokeWidth="1.5"/>
+          <path d="M6 1 A5 5 0 0 1 11 6" fill="none" stroke="#6B7280" strokeWidth="1.5" strokeLinecap="round">
+            <animateTransform attributeName="transform" type="rotate" from="0 6 6" to="360 6 6" dur="1s" repeatCount="indefinite"/>
+          </path>
+        </svg>
+        <div className="text-xs font-bold text-gray-500 uppercase tracking-wide">
+          Analysis In Progress — {ex.recommendationAgent}
+        </div>
+      </div>
+      {ex.recommendationText && <p className="text-sm text-gray-600 leading-relaxed">{ex.recommendationText}</p>}
+    </div>
+  );
+}
+
+function ExceptionCard({ ex, expanded, onToggle, isResolved, onApprove }) {
+  if (isResolved) {
+    return (
+      <div className="mb-2" style={{borderLeft:'3px solid #22C55E', borderRadius:8, overflow:'hidden'}}>
+        <div className="bg-white border border-gray-200 rounded-lg px-4 py-3" style={{borderLeft:'none'}}>
+          <div className="flex items-center gap-3">
+            <span className="bg-green-100 text-green-700 px-2 py-0.5 text-xs font-medium rounded">Resolved ✓</span>
+            <span className="text-sm text-gray-400 line-through flex-1 min-w-0 truncate">{ex.title}</span>
+            <span className="text-xs text-green-600 flex-shrink-0">✓ Resolved at 09:31 UTC — AlphaLogistics GmbH confirmed</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mb-2">
+      <div className="bg-white border border-gray-200 rounded-lg hover:border-gray-300 transition-colors">
+        <div
+          className="flex items-center gap-3 px-4 py-3 cursor-pointer select-none"
+          onClick={onToggle}
+        >
+          <SeverityBadge severity={ex.severity} />
+          <span className="text-sm font-semibold text-gray-900 flex-1 min-w-0 truncate">{ex.title}</span>
+          {ex.penaltyExposure > 0 && (
+            <span className="text-sm font-semibold text-gray-900 flex-shrink-0">
+              €{ex.penaltyExposure.toLocaleString()}
+            </span>
+          )}
+          <span className="text-xs text-gray-400 flex-shrink-0 flex items-center gap-1">
+            {ex.deadlineUrgent && <IcoClock size={12} className="text-red-400" />}
+            {ex.deadline}
+          </span>
+          <WorkflowBadge state={ex.workflowState} />
+          <IcoChevronDown
+            size={14}
+            className={`text-gray-400 flex-shrink-0 transition-transform duration-200 ${expanded ? 'rotate-180' : ''}`}
+          />
+        </div>
+
+        {expanded && (
+          <div className="border-t border-gray-100 px-4 pt-3 pb-4">
+            <RecommendationBanner ex={ex} isResolved={isResolved} onApprove={onApprove} />
+            {ex.scenarios && (
+              <ScenarioCards scenarios={ex.scenarios} isResolved={isResolved} onApprove={onApprove} />
+            )}
+            {!ex.scenarios && ex.recommendationType === 'impact_simulation' && (
+              <div className="flex items-center gap-2">
+                <button className="bg-green-600 hover:bg-green-700 text-white rounded px-4 py-2 text-sm font-medium transition-colors">
+                  Approve
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── Decision Intelligence Sidebar ─────────────────────────────────
+
+
+
+const INTEL_SUGGESTIONS = {
+  "Capacity Shortfall":  "Override rate is high. Consider lowering the minimum carrier OTD threshold from 85% to 80% to surface more alternatives, and increase the spot tendering window from 15 to 30 minutes — planners are likely overriding because the shortlist is too narrow.",
+  "Pickup Delay":        "Escalation rate is elevated. Enable the Shipment Expedite Agent for Pickup Delay workflows — auto-flagging time-critical shipments before planner review reduces escalations by removing ambiguity on which loads need urgent action.",
+  "High Priority Order": "Override rate suggests planners are adjusting load plans manually. Enable capacity pre-check against carrier day-of utilisation before scenario ranking — this gives planners a more realistic option set and reduces the need to manually rework the recommendation.",
+};
+
+function DecisionIntelSidebar({ resolvedIds, expandedId }) {
+  const TYPES = Object.keys(DECISION_INTEL_BY_TYPE);
+
+  // Derive selected type from the currently expanded exception
+  const expandedEx   = expandedId ? EXCEPTIONS.find(e => e.id === expandedId) : null;
+  const expandedType = expandedEx ? TYPES.find(t => expandedEx.title.startsWith(t)) : null;
+  const [selectedType, setSelectedType] = useState(TYPES[0]);
+
+  // Auto-switch to match expanded exception
+  React.useEffect(() => {
+    if (expandedType) setSelectedType(expandedType);
+  }, [expandedType]);
+
+  // Track live resolutions: type → [{saving, resolutionMin}]
+  const [liveResolutions, setLiveResolutions] = useState({});
+  const prevResolved = React.useRef(new Set());
+  React.useEffect(() => {
+    resolvedIds.forEach(id => {
+      if (!prevResolved.current.has(id)) {
+        const ex = EXCEPTIONS.find(e => e.id === id);
+        if (ex) {
+          const type = TYPES.find(t => ex.title.startsWith(t));
+          if (type) {
+            const saving = (ex.netSaving || ex.penaltyAvoided || 0) / 1000; // in k€
+            setLiveResolutions(prev => ({
+              ...prev,
+              [type]: [...(prev[type] || []), { saving, resolutionMin: 16 }],
+            }));
+          }
+        }
+      }
+    });
+    prevResolved.current = new Set(resolvedIds);
+  }, [resolvedIds]);
+
+  const base    = DECISION_INTEL_BY_TYPE[selectedType];
+  const live    = liveResolutions[selectedType] || [];
+  const liveN   = live.length;
+  const newAccepted = base.outcomes.accepted + liveN;
+  const newTotal    = newAccepted + base.outcomes.overridden + base.outcomes.escalated;
+  const newTotalDec = base.metrics.totalDecisions + liveN;
+  const newSuccessRate = newTotal > 0 ? Math.round(newAccepted / newTotal * 100) : base.metrics.successRate;
+  const newAvgSaving = liveN === 0 ? base.metrics.avgSaving
+    : Math.round(((base.metrics.avgSaving * base.outcomes.accepted) + live.reduce((s, r) => s + r.saving, 0)) / newAccepted * 10) / 10;
+  const newAvgRes = liveN === 0 ? base.metrics.avgResolution
+    : Math.round(((base.metrics.avgResolution * base.metrics.totalDecisions) + live.reduce((s, r) => s + r.resolutionMin, 0)) / newTotalDec * 10) / 10;
+
+  const data = {
+    ...base,
+    outcomes: { ...base.outcomes, accepted: newAccepted },
+    metrics:  { totalDecisions: newTotalDec, avgResolution: newAvgRes, avgSaving: newAvgSaving, successRate: newSuccessRate },
+  };
+
+  const circumference = 2 * Math.PI * 44;
+  const total = data.outcomes.accepted + data.outcomes.overridden + data.outcomes.escalated;
+  const pctAcc = total > 0 ? data.outcomes.accepted / total : 0;
+  const pctOvr = total > 0 ? data.outcomes.overridden / total : 0;
+  const pctEsc = total > 0 ? data.outcomes.escalated / total : 0;
+  const arcAcc = circumference * pctAcc;
+  const arcOvr = circumference * pctOvr;
+  const arcEsc = circumference * pctEsc;
+
+  return (
+    <div className="flex-shrink-0 border-l border-gray-100 overflow-y-auto pl-5 py-5 pr-4" style={{ width: 280 }}>
+      <div className="sticky top-0 self-start">
+        <div className="border border-gray-200 rounded-lg p-4">
+
+          {/* Header */}
+          <div className="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">
+            Decision Intelligence
+          </div>
+
+          {/* Dropdown */}
+          <select
+            value={selectedType}
+            onChange={e => setSelectedType(e.target.value)}
+            className="border border-gray-200 rounded px-3 py-1.5 text-sm text-gray-700 w-full mb-1 bg-white appearance-none cursor-pointer outline-none focus:border-blue-400 transition-colors"
+          >
+            {TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+          </select>
+
+          {/* Outcome Distribution */}
+          <div className="text-xs uppercase text-gray-400 mb-3 mt-4 tracking-wide">
+            Outcome Distribution
+          </div>
+
+          {/* Donut */}
+          <div className="flex justify-center mb-3">
+            <div className="relative" style={{ width: 120, height: 120 }}>
+              <svg width="120" height="120" viewBox="0 0 120 120">
+                <circle cx="60" cy="60" r="44" fill="none" stroke="#F1F5F9" strokeWidth="12" />
+                <circle cx="60" cy="60" r="44" fill="none" stroke="#16A34A" strokeWidth="12"
+                  strokeDasharray={`${arcAcc.toFixed(1)} ${(circumference - arcAcc).toFixed(1)}`}
+                  strokeDashoffset="0"
+                  style={{ transform: 'rotate(-90deg)', transformOrigin: '60px 60px' }}
+                />
+                <circle cx="60" cy="60" r="44" fill="none" stroke="#D97706" strokeWidth="12"
+                  strokeDasharray={`${arcOvr.toFixed(1)} ${(circumference - arcOvr).toFixed(1)}`}
+                  strokeDashoffset={`-${arcAcc.toFixed(1)}`}
+                  style={{ transform: 'rotate(-90deg)', transformOrigin: '60px 60px' }}
+                />
+                <circle cx="60" cy="60" r="44" fill="none" stroke="#9CA3AF" strokeWidth="12"
+                  strokeDasharray={`${arcEsc.toFixed(1)} ${(circumference - arcEsc).toFixed(1)}`}
+                  strokeDashoffset={`-${(arcAcc + arcOvr).toFixed(1)}`}
+                  style={{ transform: 'rotate(-90deg)', transformOrigin: '60px 60px' }}
+                />
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                <span className="text-xl font-bold text-gray-900 leading-none">{Math.round(pctAcc * 100)}%</span>
+                <span className="text-xs text-gray-400 mt-0.5">Accepted</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Legend */}
+          <div className="space-y-1.5 mb-1">
+            {[
+              { color: 'bg-green-600', label: 'Accepted',   val: data.outcomes.accepted },
+              { color: 'bg-amber-500', label: 'Overridden', val: data.outcomes.overridden },
+              { color: 'bg-gray-400',  label: 'Escalated',  val: data.outcomes.escalated },
+            ].map((row, i) => (
+              <div key={i} className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className={`w-2 h-2 rounded-full ${row.color} flex-shrink-0`} />
+                  <span className="text-sm text-gray-600">{row.label}</span>
+                </div>
+                <span className="text-sm font-semibold text-gray-900">{row.val}</span>
+              </div>
+            ))}
+          </div>
+
+          {/* Key Metrics */}
+          <div className="text-xs uppercase text-gray-400 mb-3 mt-4 tracking-wide">
+            Key Metrics
+          </div>
+          <div className="grid grid-cols-2 gap-2 mb-1">
+            {[
+              { value: data.metrics.totalDecisions,            label: 'Total Decisions' },
+              { value: `${data.metrics.avgResolution} min`,    label: 'Avg Resolution' },
+              { value: data.metrics.avgSaving > 0 ? `€${data.metrics.avgSaving}k` : '—', label: 'Avg Saving' },
+              { value: `${data.metrics.successRate}%`,         label: 'Success Rate' },
+            ].map((m, i) => (
+              <div key={i} className="bg-gray-50 rounded p-3">
+                <div className="text-lg font-semibold text-gray-900 leading-tight">{m.value}</div>
+                <div className="text-xs text-gray-400 mt-0.5">{m.label}</div>
+              </div>
+            ))}
+          </div>
+
+          {/* Recent Decisions */}
+          <div className="text-xs uppercase text-gray-400 mb-3 mt-4 tracking-wide">
+            Recent Decisions
+          </div>
+          <div>
+            {data.recent.map((d, i) => (
+              <div key={i} className={`py-2 ${i < data.recent.length - 1 ? 'border-b border-gray-100' : ''}`}>
+                <div className="flex items-center justify-between mb-0.5">
+                  <span className="text-xs font-mono text-gray-500">{d.id}</span>
+                  {d.outcome === 'Accepted'
+                    ? <span className="bg-green-50 text-green-600 text-xs rounded px-1.5 py-0.5">✓ Accepted</span>
+                    : d.outcome === 'Escalated'
+                      ? <span className="bg-red-50 text-red-500 text-xs rounded px-1.5 py-0.5">↑ Escalated</span>
+                      : <span className="bg-amber-50 text-amber-600 text-xs rounded px-1.5 py-0.5">⚠ Overridden</span>
+                  }
+                </div>
+                <div className="text-xs text-gray-400">
+                  {d.saving != null && d.saving > 0 ? `€${d.saving.toLocaleString()} saved · ${d.carrier}` : d.detail || (d.carrier ? `Resolved via ${d.carrier}` : '—')}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Low-acceptance suggestion */}
+          {pctAcc < 0.75 && INTEL_SUGGESTIONS[selectedType] && (
+            <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-3">
+              <div className="text-xs font-semibold text-amber-700 uppercase tracking-wide mb-1.5">
+                Configuration Suggestion
+              </div>
+              <p className="text-xs text-amber-800 leading-relaxed">
+                {INTEL_SUGGESTIONS[selectedType]}
+              </p>
+            </div>
+          )}
+
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const ALL_EXCEPTIONS = [...EXCEPTIONS, ...EXCEPTION_STUBS];
+const PAGE_SIZE = 5;
+
+function ExceptionView({ expandedCardId, setExpandedCardId, resolvedIds, setResolvedIds, resolvedToday, setResolvedToday, setShowToast, setToastEx, whyOpen }) {
+  const [page, setPage] = useState(0);
+  const totalPages = Math.ceil(ALL_EXCEPTIONS.length / PAGE_SIZE);
+  const pageExceptions = ALL_EXCEPTIONS.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+
+  const handleToggle = (id) => {
+    setExpandedCardId(prev => prev === id ? null : id);
+  };
+
+  const handleApprove = (id) => {
+    const ex = EXCEPTIONS.find(e => e.id === id);
+    setResolvedIds(prev => new Set([...prev, id]));
+    setResolvedToday(prev => prev + 1);
+    setExpandedCardId(null);
+    setToastEx(ex);
+    setShowToast(true);
+  };
+
+  const openExceptions    = KPI.openExceptions - resolvedIds.size;
+  const penaltyExposure   = KPI.penaltyExposure - [...resolvedIds].reduce((sum, id) => {
+    const ex = EXCEPTIONS.find(e => e.id === id);
+    return sum + (ex ? ex.penaltyExposure : 0);
+  }, 0);
+  const shipmentsAffected = KPI.shipmentsAffected - [...resolvedIds].reduce((sum, id) => {
+    const ex = EXCEPTIONS.find(e => e.id === id);
+    return sum + (ex ? ex.affectedShipments : 0);
+  }, 0);
+  const totalSaved = [...resolvedIds].reduce((sum, id) => {
+    const ex = EXCEPTIONS.find(e => e.id === id);
+    return sum + (ex ? (ex.netSaving || ex.penaltyAvoided || 0) : 0);
+  }, 0);
+
+  return (
+    <div className="flex flex-1 overflow-hidden">
+      {/* Left column */}
+      <div className="flex-1 overflow-y-auto px-6 py-5 min-w-0">
+        {/* KPI row — no outer border, vertical dividers only */}
+        <div className="flex mb-0">
+          <div className="flex-1 px-6 py-5 border-r border-gray-200">
+            <div className="text-xs uppercase tracking-widest text-gray-400 mb-2">Open Incidents</div>
+            <div className="text-5xl font-light text-gray-900 mb-1">{openExceptions}</div>
+            <div className="text-xs text-gray-400">8 require immediate action</div>
+          </div>
+          <div className="flex-1 px-6 py-5 border-r border-gray-200">
+            <div className="text-xs uppercase tracking-widest text-gray-400 mb-2">Penalty Exposure</div>
+            <div className="text-5xl font-light text-gray-900 mb-1">€{(penaltyExposure / 1000).toFixed(0)}k</div>
+            <div className="text-xs text-gray-400">Across {openExceptions} active incidents</div>
+          </div>
+          <div className="flex-1 px-6 py-5 border-r border-gray-200">
+            <div className="text-xs uppercase tracking-widest text-gray-400 mb-2">Shipments Affected</div>
+            <div className="text-5xl font-light text-gray-900 mb-1">{shipmentsAffected}</div>
+            <div className="text-xs text-gray-400">Across 5 lanes today</div>
+          </div>
+          <div className="flex-1 px-6 py-5">
+            <div className="text-xs uppercase tracking-widest text-gray-400 mb-2">Resolved Today</div>
+            <div className="text-5xl font-light text-gray-900 mb-1">{resolvedToday}</div>
+            <div className="text-xs text-gray-400">
+              {resolvedToday === 0 ? 'None yet' : `€${totalSaved.toLocaleString()} net saving`}
+            </div>
+          </div>
+        </div>
+        <div className="border-b border-gray-200 mb-5 mt-0" />
+
+        {/* Exception cards */}
+        {pageExceptions.map(ex => (
+          <ExceptionCard
+            key={ex.id}
+            ex={ex}
+            expanded={expandedCardId === ex.id}
+            onToggle={() => handleToggle(ex.id)}
+            isResolved={resolvedIds.has(ex.id)}
+            onApprove={() => handleApprove(ex.id)}
+          />
+        ))}
+
+        {/* Pagination */}
+        <div className="flex items-center justify-between pt-3 pb-1 mt-1 border-t border-gray-100">
+          <span className="text-xs text-gray-400">
+            {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, ALL_EXCEPTIONS.length)} of {ALL_EXCEPTIONS.length} incidents
+          </span>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => { setPage(p => p - 1); setExpandedCardId(null); }}
+              disabled={page === 0}
+              className="px-3 py-1.5 text-xs rounded border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+            >← Prev</button>
+            {Array.from({length: totalPages}, (_, i) => (
+              <button
+                key={i}
+                onClick={() => { setPage(i); setExpandedCardId(null); }}
+                className={`w-7 h-7 text-xs rounded border transition-colors ${i === page ? 'bg-gray-900 text-white border-gray-900' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}
+              >{i + 1}</button>
+            ))}
+            <button
+              onClick={() => { setPage(p => p + 1); setExpandedCardId(null); }}
+              disabled={page === totalPages - 1}
+              className="px-3 py-1.5 text-xs rounded border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+            >Next →</button>
+          </div>
+        </div>
+      </div>
+
+      {/* Right sidebar — Decision Intelligence */}
+      <DecisionIntelSidebar resolvedIds={resolvedIds} expandedId={expandedCardId} />
+    </div>
+  );
+}
+
+// ── Orchestration View ───────────────────────────────────────────
+
+const NODE_W = 178;
+const NODE_H = 82;
+const GATE_H = 42;
+const CANVAS_W = 900;
+const CX = (CANVAS_W - NODE_W) / 2; // 361
+const LP = 58;
+const RP = CANVAS_W - 58 - NODE_W;  // 664
+
+const FLOW_NODES = [
+  { id:"trigger",             x:CX,     y:32,   h:NODE_H, label:"Exception Identified",      role:"Auto-detection via PI Graph", type:"system", status:"complete", chips:[{t:"SAP TM",c:"#475569"},{t:"EDI",c:"#475569"}] },
+  { id:"triage",              x:CX,     y:164,  h:NODE_H, label:"Exception Triage Agent",    role:"Traffic Controller · 0.6s",   type:"ai",     status:"complete", chips:[{t:"SAP TM",c:"#6D28D9"},{t:"PI Graph",c:"#6D28D9"},{t:"EDI",c:"#475569"}] },
+  { id:"carrier-performance", x:LP,     y:322,  h:NODE_H, label:"Carrier Performance Agent", role:"Reliability Expert · 48s",    type:"ai",     status:"complete", chips:[{t:"PI Graph",c:"#6D28D9"},{t:"TMS",c:"#475569"}] },
+  { id:"order-sla",           x:RP,     y:322,  h:NODE_H, label:"Order SLA Agent",           role:"SLA Expert · 48s",            type:"ai",     status:"complete", chips:[{t:"SAP ERP",c:"#0369A1"},{t:"PI Graph",c:"#6D28D9"}] },
+  { id:"additional-input",    x:CX,     y:480,  h:NODE_H, label:"Additional Input Form",     role:"Carrier Outreach · 6 min",    type:"system", status:"complete", chips:[{t:"Email",c:"#475569"},{t:"EDI",c:"#475569"}], conditional:true },
+  { id:"spot-tendering",      x:LP,     y:628,  h:NODE_H, label:"Spot Tendering Agent",      role:"Sourcing Expert · 62s",       type:"ai",     status:"complete", chips:[{t:"Carrier APIs",c:"#6D28D9"},{t:"PI Graph",c:"#6D28D9"}] },
+  { id:"load-consolidation",  x:RP,     y:628,  h:NODE_H, label:"Load Consolidation Agent",  role:"Optimization Expert · 62s",   type:"ai",     status:"complete", chips:[{t:"PI Graph",c:"#6D28D9"},{t:"SAP TM",c:"#0369A1"}] },
+  { id:"impact-simulation",   x:CX,     y:784,  h:NODE_H, label:"Impact Simulation Agent",   role:"Scenario Expert · 23s",       type:"ai",     status:"complete", chips:[{t:"PI Graph",c:"#6D28D9"},{t:"SAP ERP",c:"#0369A1"}] },
+  { id:"decision-gate",       x:CX-34,  y:916,  h:GATE_H, label:"Confidence > 90% & Savings > €1k?", role:"", type:"gate", status:"complete", chips:[], w:NODE_W+68 },
+  { id:"approval",            x:CX,     y:1010, h:NODE_H, label:"Planner Approval",          role:"Human-in-the-Loop",           type:"human",  status:"awaiting", chips:[{t:"Transport Exceptions",c:"#1D4ED8"}] },
+  { id:"execution",           x:CX,     y:1148, h:NODE_H, label:"Automated Execution",       role:"Write-back & Communication",  type:"system", status:"pending",  chips:[{t:"SAP TM",c:"#475569"},{t:"SAP ERP",c:"#0369A1"},{t:"Email",c:"#475569"}] },
+];
+
+const FLOW_EDGES = [
+  { from:"trigger",             to:"triage",              label:null },
+  { from:"triage",              to:"carrier-performance", label:null },
+  { from:"triage",              to:"order-sla",           label:null },
+  { from:"carrier-performance", to:"additional-input",    label:null },
+  { from:"order-sla",           to:"additional-input",    label:null },
+  { from:"additional-input",    to:"spot-tendering",      label:null },
+  { from:"additional-input",    to:"load-consolidation",  label:null },
+  { from:"spot-tendering",      to:"impact-simulation",   label:null },
+  { from:"load-consolidation",  to:"impact-simulation",   label:null },
+  { from:"impact-simulation",   to:"decision-gate",       label:null },
+  { from:"decision-gate",       to:"approval",            label:"No →" },
+  { from:"approval",            to:"execution",           label:null },
+];
+
+function nget(id) { return FLOW_NODES.find(n=>n.id===id); }
+function ncx(id)  { const n=nget(id); return n.x + (n.w||NODE_W)/2; }
+function nbot(id) { const n=nget(id); return n.y + (n.h||NODE_H); }
+function ntop(id) { return nget(id).y; }
+
+function buildPath(fid, tid) {
+  const fx=ncx(fid), fy=nbot(fid), tx=ncx(tid), ty=ntop(tid);
+  const my=(fy+ty)/2;
+  return `M${fx},${fy} C${fx},${my} ${tx},${my} ${tx},${ty}`;
+}
+
+function dotColor(type) {
+  return type==='ai' ? '#111827' : type==='human' ? '#374151' : type==='gate' ? '#D97706' : '#9CA3AF';
+}
+
+
+function ScenarioComparison() {
+  const scenarios = EXCEPTIONS[0].scenarios;
+  const otdColor = r => r >= 90 ? '#059669' : r >= 80 ? '#D97706' : '#DC2626';
+
+  return (
+    <div className="bg-white border border-gray-200 rounded-lg p-5 mt-4">
+      <div className="flex items-center justify-between mb-4">
+        <span className="text-base font-semibold text-gray-900">3 Resolution Options for EX-2026-1847</span>
+        <span className="bg-amber-50 text-amber-600 border border-amber-200 rounded-full px-3 py-1 text-xs">
+          ⏸ Awaiting human approval
+        </span>
+      </div>
+      <div className="grid grid-cols-3 gap-3">
+        {scenarios.map((s) => {
+          const isRec = s.recommended;
+          const scoreColor = s.score >= 90 ? '#059669' : s.score >= 75 ? '#2563EB' : '#9CA3AF';
+          return (
+            <div key={s.id} className={`rounded-lg p-4 ${isRec ? 'bg-green-50 border border-green-200' : 'bg-white border border-gray-200'}`}>
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-xs text-gray-400 uppercase tracking-wide">Option {s.rank}</span>
+                {isRec && <span className="bg-green-600 text-white text-xs rounded px-2 py-0.5">★ Recommended</span>}
+              </div>
+              <div className="text-sm font-semibold text-gray-900 mt-1 mb-3">{s.carrier}</div>
+              <div className="space-y-2 mb-3">
+                <div className="flex justify-between"><span className="text-xs text-gray-400">OTD Rate</span><span className="text-sm font-medium" style={{color:otdColor(s.otdRate)}}>{s.otdRate}%</span></div>
+                <div className="flex justify-between"><span className="text-xs text-gray-400">Capacity</span><span className="text-sm font-medium text-gray-900">{s.capacity}</span></div>
+                <div className="flex justify-between"><span className="text-xs text-gray-400">Spot Premium</span><span className="text-sm font-medium text-gray-900">{s.spotPremium}</span></div>
+                <div className="flex justify-between"><span className="text-xs text-gray-400">Total Cost</span><span className={`text-sm font-semibold ${isRec ? 'text-green-600' : s.rank===2 ? 'text-red-500' : 'text-gray-900'}`}>{s.totalCost}</span></div>
+              </div>
+              <div className="pt-2 border-t border-gray-200">
+                <div className="h-1.5 bg-gray-200 rounded-full overflow-hidden mb-1">
+                  <div className="h-full rounded-full" style={{width:s.score+'%', background:scoreColor}}/>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-xs text-gray-400">AI Score</span>
+                  <span className="text-sm font-bold" style={{color:scoreColor}}>{s.score}/100</span>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ── Orchestration Sidebar ─────────────────────────────────────────
+
+function OrchestrationSidebar() {
+  const logRef = React.useRef(null);
+  React.useEffect(() => {
+    if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
+  }, []);
+
+  const logIcon = (status) => {
+    if (status === 'complete') return <span style={{color:'#22C55E',width:16,flexShrink:0,display:'inline-block'}}>✓</span>;
+    if (status === 'running')  return <span style={{color:'#3B82F6',width:16,flexShrink:0,display:'inline-block'}} className="animate-pulse">○</span>;
+    return <span style={{color:'#D1D5DB',width:16,flexShrink:0,display:'inline-block'}}>⏸</span>;
+  };
+
+  const SectionLabel = ({children}) => (
+    <div style={{fontSize:10,fontWeight:700,letterSpacing:'0.08em',textTransform:'uppercase',color:'#9CA3AF',marginBottom:8,marginTop:16}}>
+      {children}
+    </div>
+  );
+
+  const DataRows = ({rows}) => (
+    <div>
+      {rows.map((r,i) => (
+        <div key={i} style={{display:'flex',justifyContent:'space-between',alignItems:'center',
+          padding:'5px 0', borderBottom: i < rows.length-1 ? '1px solid #F3F4F6' : 'none'}}>
+          <span style={{fontSize:12,color:'#6B7280'}}>{r.label}</span>
+          <span style={{fontSize:12,fontWeight:600,color:'#111827'}}>{r.value}</span>
+        </div>
+      ))}
+    </div>
+  );
+
+  return (
+    <div className="flex-shrink-0 border-l border-gray-200 flex flex-col overflow-hidden bg-white" style={{width:280}}>
+      <div className="flex-1 overflow-y-auto px-4 py-4">
+
+        <SectionLabel>Live Run Log</SectionLabel>
+        <div ref={logRef} style={{maxHeight:220,overflowY:'auto'}}>
+          {RUN_LOG.map((entry, i) => (
+            <div key={i} style={{display:'flex',gap:5,alignItems:'flex-start',padding:'5px 0',
+              borderBottom: i < RUN_LOG.length-1 ? '1px solid #F9FAFB' : 'none'}}>
+              <span style={{fontSize:10,fontFamily:'monospace',color:'#9CA3AF',width:58,flexShrink:0,lineHeight:1.5}}>
+                {entry.time || '—'}
+              </span>
+              {logIcon(entry.status)}
+              <span style={{fontSize:11,color:'#4B5563',lineHeight:1.5}}>{entry.text}</span>
+            </div>
+          ))}
+        </div>
+
+        <SectionLabel>Run Metrics</SectionLabel>
+        <DataRows rows={[
+          {label:'Elapsed',         value:'266s'},
+          {label:'Agents complete', value:'5 of 7'},
+          {label:'Top scenario',    value:'94 / 100'},
+          {label:'Carriers eval.',  value:'3'},
+          {label:'API calls',       value:'11'},
+        ]}/>
+
+        <SectionLabel>This Exception</SectionLabel>
+        <DataRows rows={[
+          {label:'ID',        value:'EX-2026-1847'},
+          {label:'Type',      value:'Carrier Cancellation'},
+          {label:'Carrier',   value:'FastFreight GmbH'},
+          {label:'Shipments', value:'142'},
+          {label:'Exposure',  value:'€186,400'},
+        ]}/>
+
+      </div>
+    </div>
+  );
+}
+
+// ── Orchestration View ────────────────────────────────────────────
+// Each node = small 44×44 square box with icon; label text sits OUTSIDE beside the box.
+// Left/center columns: label to the RIGHT of box.
+// Right column: label to the LEFT of box.
+// Gate: wide dashed rectangle centered on canvas.
+const NS  = 44;   // square box size
+const GH  = 34;   // gate height
+const GW  = 240;  // gate width
+const CW  = 760;  // canvas width
+const LABEL_W = 160;  // label area width
+const GAP     = 10;   // gap between box and label
+// Box x-positions (left edge of the 44px square)
+const LC_BOX = 60;               // left column
+const CC_BOX = (CW - NS) / 2;   // center column = 358
+const RC_BOX = CW - 60 - NS;    // right column  = 656
+
+// Node data — bx/by = top-left of the 44px square box; col = 'L'|'C'|'R' drives label side
+const FNODES = [
+  { id:'trigger',             col:'C', by:24,  type:'system', icon:'signal',
+    label:'Exception Identified',   sub:'Auto-detection via PI Graph',   chips:['SAP TM'] },
+  { id:'triage',              col:'C', by:110, type:'ai',     icon:'bolt',
+    label:'Exception Triage Agent', sub:'Traffic Controller',            chips:['SAP TM','PI Graph'] },
+  { id:'carrier-performance', col:'C', by:196, type:'ai',     icon:'bolt',
+    label:'Carrier Performance Agent', sub:'Reliability Expert',         chips:['PI Graph','TMS'] },
+  { id:'order-sla',           col:'C', by:282, type:'ai',     icon:'bolt',
+    label:'Order SLA Agent',        sub:'SLA Expert',                    chips:['SAP ERP','PI Graph'] },
+  { id:'additional-input',    col:'C', by:368, type:'system', icon:'form',
+    label:'Additional Input Form',  sub:'Auto-generated carrier outreach', chips:['Email'] },
+  { id:'spot-tendering',      col:'C', by:454, type:'ai',     icon:'bolt',
+    label:'Spot Tendering Agent',   sub:'Sourcing Expert',               chips:['Carrier APIs','PI Graph'] },
+  { id:'load-consolidation',  col:'C', by:540, type:'ai',     icon:'bolt',
+    label:'Load Consolidation Agent', sub:'Optimization Expert',         chips:['PI Graph','SAP TM'] },
+  { id:'shipment-expedite',   col:'C', by:626, type:'ai',     icon:'bolt',
+    label:'Shipment Expedite Agent',sub:'Priority Routing Expert',       chips:['SAP TM','PI Graph'] },
+  { id:'impact-simulation',   col:'C', by:712, type:'ai',     icon:'bolt',
+    label:'Impact Simulation Agent', sub:'Scenario Expert',              chips:['PI Graph','SAP ERP'] },
+  { id:'decision-gate',       col:'C', by:798, type:'gate',   icon:'fork',
+    label:'Confidence > 90% & Savings > €1k?', chips:[] },
+  { id:'approval',            col:'L', by:910, type:'human',  icon:'person',
+    label:'Planner Approval',       sub:'Human-in-the-Loop',             chips:['Transport Exceptions'] },
+  { id:'auto-execute',        col:'R', by:910, type:'system', icon:'check',
+    label:'Automated Execution',    sub:'Confidence threshold met',      chips:['SAP TM'] },
+  { id:'carrier-outreach',    col:'C', by:1010, type:'system', icon:'form', conditional:true,
+    label:'Carrier Outreach',       sub:'If confirmation needed',           chips:['Email','EDI'] },
+  { id:'carrier-accept',      col:'C', by:1096, type:'gate',   icon:'fork',
+    label:'Carrier Accepts?',       chips:[] },
+  { id:'writeback',           col:'C', by:1196, type:'system', icon:'cog',
+    label:'Write Back',             sub:'System update & notification',  chips:['SAP TM','SAP ERP','Email'] },
+];
+
+// Derive absolute bx from col
+function colX(col) {
+  return col==='L' ? LC_BOX : col==='R' ? RC_BOX : CC_BOX;
+}
+function nodeBX(n) { return colX(n.col); }
+function nodeCX(n) { return nodeBX(n) + NS/2; }
+function nodeBOT(n){ return n.by + NS; }
+function fnode(id) { return FNODES.find(n=>n.id===id); }
+function fcx(id)   { return nodeCX(fnode(id)); }
+function fbot(id)  { return nodeBOT(fnode(id)); }
+function ftop(id)  { return fnode(id).by; }
+
+// SVG icons
+function NodeIcon({type, icon, size=22}) {
+  const c = type==='ai' ? '#7C3AED' : type==='human' ? '#3B82F6' : '#6B7280';
+  const s = size;
+  if (icon==='signal') return (
+    <svg width={s} height={s} viewBox="0 0 22 22" fill="none">
+      <circle cx="11" cy="13" r="2" fill={c}/>
+      <path d="M7 10 Q9 7.5 11 8 Q13 7.5 15 10" stroke={c} strokeWidth="1.4" fill="none" strokeLinecap="round"/>
+      <path d="M4.5 7 Q7.5 3.5 11 4 Q14.5 3.5 17.5 7" stroke={c} strokeWidth="1.4" fill="none" strokeLinecap="round"/>
+      <line x1="11" y1="15" x2="11" y2="18" stroke={c} strokeWidth="1.4" strokeLinecap="round"/>
+      <line x1="8.5" y1="18" x2="13.5" y2="18" stroke={c} strokeWidth="1.4" strokeLinecap="round"/>
+    </svg>
+  );
+  if (icon==='bolt') return (
+    <svg width={s} height={s} viewBox="0 0 22 22" fill="none">
+      <path d="M13 3 L7 12 h5 L9 20 L16 9 h-5 Z" fill={c} opacity="0.9"/>
+    </svg>
+  );
+  if (icon==='form') return (
+    <svg width={s} height={s} viewBox="0 0 22 22" fill="none">
+      <rect x="4" y="3" width="14" height="16" rx="2" stroke={c} strokeWidth="1.5"/>
+      <line x1="7" y1="8"  x2="15" y2="8"  stroke={c} strokeWidth="1.2"/>
+      <line x1="7" y1="11" x2="15" y2="11" stroke={c} strokeWidth="1.2"/>
+      <line x1="7" y1="14" x2="11" y2="14" stroke={c} strokeWidth="1.2"/>
+    </svg>
+  );
+  if (icon==='person') return (
+    <svg width={s} height={s} viewBox="0 0 22 22" fill="none">
+      <circle cx="11" cy="7" r="3.5" stroke={c} strokeWidth="1.5"/>
+      <path d="M4 19 C4 14.5 18 14.5 18 19" stroke={c} strokeWidth="1.5" strokeLinecap="round"/>
+    </svg>
+  );
+  if (icon==='check') return (
+    <svg width={s} height={s} viewBox="0 0 22 22" fill="none">
+      <circle cx="11" cy="11" r="7" stroke={c} strokeWidth="1.5"/>
+      <path d="M7.5 11 L10 13.5 L14.5 8.5" stroke={c} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
+    </svg>
+  );
+  if (icon==='fork') return (
+    <svg width={s} height={s} viewBox="0 0 22 22" fill="none">
+      <circle cx="11" cy="5"  r="2" fill={c}/>
+      <circle cx="6"  cy="17" r="2" fill={c}/>
+      <circle cx="16" cy="17" r="2" fill={c}/>
+      <line x1="11" y1="7"  x2="11" y2="11" stroke={c} strokeWidth="1.5" strokeLinecap="round"/>
+      <line x1="11" y1="11" x2="6"  y2="15" stroke={c} strokeWidth="1.5" strokeLinecap="round"/>
+      <line x1="11" y1="11" x2="16" y2="15" stroke={c} strokeWidth="1.5" strokeLinecap="round"/>
+    </svg>
+  );
+  // cog / default
+  return (
+    <svg width={s} height={s} viewBox="0 0 22 22" fill="none">
+      <circle cx="11" cy="11" r="3" stroke={c} strokeWidth="1.5"/>
+      <path d="M11 2 v2M11 18 v2M2 11 h2M18 11 h2M4.9 4.9l1.4 1.4M15.7 15.7l1.4 1.4M4.9 17.1l1.4-1.4M15.7 6.3l1.4-1.4"
+        stroke={c} strokeWidth="1.5" strokeLinecap="round"/>
+    </svg>
+  );
+}
+
+function FlowDot({x,y}) {
+  return <circle cx={x} cy={y} r="3" fill="#D1D5DB"/>;
+}
+
+function FlowEdges() {
+  const edges = [
+    {from:'trigger',            to:'triage'},
+    {from:'triage',             to:'carrier-performance'},
+    {from:'carrier-performance',to:'order-sla'},
+    {from:'order-sla',          to:'additional-input'},
+    {from:'additional-input',   to:'spot-tendering'},
+    {from:'spot-tendering',     to:'load-consolidation'},
+    {from:'load-consolidation', to:'shipment-expedite'},
+    {from:'shipment-expedite',  to:'impact-simulation'},
+    {from:'impact-simulation',  to:'decision-gate'},
+    {from:'decision-gate',      to:'approval',        label:'No → Needs Approval',  lSide:'left'},
+    {from:'decision-gate',      to:'auto-execute',    label:'Yes → Auto-Release',   lSide:'right'},
+    {from:'approval',           to:'carrier-outreach'},
+    {from:'auto-execute',       to:'carrier-outreach'},
+    {from:'carrier-outreach',   to:'carrier-accept'},
+    {from:'carrier-accept',     to:'writeback',       label:'Accepted',             lSide:'right'},
+  ];
+
+  const dots = new Set();
+  edges.forEach(e => {
+    dots.add(`${fcx(e.from).toFixed(1)},${fbot(e.from).toFixed(1)}`);
+    dots.add(`${fcx(e.to).toFixed(1)},${ftop(e.to).toFixed(1)}`);
+  });
+
+  return (
+    <g>
+      {edges.map((e,i) => {
+        const fx=fcx(e.from), fy=fbot(e.from), tx=fcx(e.to), ty=ftop(e.to);
+        // Orthogonal path: down to midpoint Y, horizontal to target X, down to target
+        const my=(fy+ty)/2;
+        const path = (fx===tx)
+          ? `M${fx},${fy} L${tx},${ty}`
+          : `M${fx},${fy} L${fx},${my} L${tx},${my} L${tx},${ty}`;
+        const mlx=(fx+tx)/2, mly=my;
+        const anchor = e.lSide==='left' ? 'end' : e.lSide==='right' ? 'start' : 'middle';
+        const lx = e.lSide==='left' ? mlx-8 : e.lSide==='right' ? mlx+8 : mlx;
+        return (
+          <g key={i}>
+            <path d={path} fill="none" stroke="#D1D5DB" strokeWidth="1.5"/>
+            {e.label && (
+              <text x={lx} y={mly-4} fontSize="9" fill="#9CA3AF"
+                fontFamily="Inter,sans-serif" textAnchor={anchor}>
+                {e.label}
+              </text>
+            )}
+          </g>
+        );
+      })}
+      {[...dots].map((k,i) => {
+        const [x,y] = k.split(',').map(Number);
+        return <FlowDot key={i} x={x} y={y}/>;
+      })}
+
+      {/* Reject loop: carrier-accept → left rail → merges into edge between additional-input and spot-tendering */}
+      {(() => {
+        const loopX     = LC_BOX - 36;
+        const fromX     = fcx('carrier-accept');
+        const fromY     = fbot('carrier-accept');
+        // Land at the midpoint of the additional-input → spot-tendering edge
+        const joinY     = (fbot('additional-input') + ftop('spot-tendering')) / 2;
+        const joinX     = fcx('spot-tendering');
+        const midLabelY = (fromY + joinY) / 2;
+        const path = `M${fromX},${fromY} L${fromX},${fromY+28} L${loopX},${fromY+28} L${loopX},${joinY} L${joinX},${joinY}`;
+        return (
+          <g>
+            <path d={path} fill="none" stroke="#D1D5DB" strokeWidth="1.5"/>
+            {/* Junction dot where loop meets the existing edge */}
+            <circle cx={joinX} cy={joinY} r="3" fill="#D1D5DB"/>
+            <text x={loopX-4} y={midLabelY} fontSize="9" fill="#9CA3AF"
+              fontFamily="Inter,sans-serif" textAnchor="end" transform={`rotate(-90,${loopX-4},${midLabelY})`}>
+              Rejected — Re-run
+            </text>
+          </g>
+        );
+      })()}
+    </g>
+  );
+}
+
+function FlowNode({node, selected, onSelect}) {
+  const agent  = AGENTS.find(a=>a.id===node.id);
+  const isGate = node.type==='gate';
+  const bx     = nodeBX(node);
+  const labelRight = node.col !== 'R';  // L and C: label right; R: label left
+
+  if (isGate) {
+    // Diamond: same white box as other nodes, rotated 45°
+    // NS×NS box rotated 45° has a visual diagonal of NS*√2 ≈ 62px
+    const gCX = CC_BOX + NS/2;
+    const labelRight = true; // label to the right of the diamond
+    return (
+      <div style={{position:'absolute', left: gCX - NS/2, top: node.by,
+        width: NS + GAP + LABEL_W, display:'flex', alignItems:'center',
+        flexDirection:'row', gap: GAP, cursor:'default'}}>
+        {/* Rotated white box — same style as other nodes */}
+        <div style={{
+          width:NS, height:NS, flexShrink:0,
+          transform:'rotate(45deg)',
+          background:'white', border:'1.5px solid #E2E8F0',
+          borderRadius:6,
+          boxShadow:'0 1px 3px rgba(0,0,0,0.07)',
+          display:'flex', alignItems:'center', justifyContent:'center',
+        }}>
+          {/* Icon counter-rotated so it stays upright */}
+          <div style={{transform:'rotate(-45deg)'}}>
+            <NodeIcon type="system" icon="fork" size={20}/>
+          </div>
+        </div>
+        {/* Label */}
+        <div style={{flex:1, paddingTop:2, textAlign:'left'}}>
+          <div style={{fontSize:11, fontWeight:600, color:'#111827', lineHeight:1.3}}>
+            {node.label}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const dotC = node.type==='ai' ? '#7C3AED' : node.type==='human' ? '#3B82F6' : '#6B7280';
+
+  return (
+    <div style={{position:'absolute', left:bx - (labelRight ? 0 : LABEL_W+GAP),
+      top:node.by, display:'flex', alignItems:'flex-start',
+      flexDirection: labelRight ? 'row' : 'row-reverse',
+      gap:GAP, cursor:'pointer', width: NS+GAP+LABEL_W}}
+      onClick={() => onSelect(selected ? null : node.id)}>
+
+      {/* Square icon box */}
+      <div style={{
+        width:NS, height:NS, flexShrink:0, borderRadius:10,
+        background:'white',
+        border:`1.5px ${node.conditional ? 'dashed' : 'solid'} ${selected ? dotC : '#D1D5DB'}`,
+        boxShadow: selected ? `0 0 0 3px ${dotC}33` : '0 1px 3px rgba(0,0,0,0.07)',
+        display:'flex', alignItems:'center', justifyContent:'center',
+        position:'relative',
+      }}>
+        <NodeIcon type={node.type} icon={node.icon} size={22}/>
+        {/* Type dot — top-right corner overlapping */}
+        <div style={{position:'absolute', top:-5, right:-5, width:12, height:12,
+          borderRadius:'50%', background:dotC, border:'2px solid #F8F9FA'}}/>
+      </div>
+
+      {/* Label block */}
+      <div style={{flex:1, paddingTop:2, textAlign: labelRight ? 'left' : 'right'}}>
+        <div style={{fontSize:11, fontWeight:600, color:'#111827', lineHeight:1.3}}>
+          {node.label}
+        </div>
+        {node.sub && (
+          <div style={{fontSize:10, color:'#9CA3AF', lineHeight:1.3, marginTop:1}}>
+            {node.sub}
+          </div>
+        )}
+        {node.chips && node.chips.length > 0 && (
+          <div style={{fontSize:10, color:'#9CA3AF', marginTop:3}}>
+            {node.chips.join('  ·  ')}
+          </div>
+        )}
+      </div>
+
+      {/* Expanded I/O */}
+      {selected && agent && (
+        <div style={{position:'absolute', top:NS+6, left:0, width:NS+GAP+LABEL_W,
+          background:'white', border:'1px solid #E2E8F0', borderRadius:6, padding:'8px 10px', zIndex:10}}>
+          <div style={{marginBottom:4}}>
+            <div style={{fontSize:9,fontWeight:700,color:'#9CA3AF',textTransform:'uppercase',letterSpacing:'0.06em',marginBottom:2}}>Input</div>
+            <div style={{fontSize:11,color:'#374151',lineHeight:1.4}}>{agent.input}</div>
+          </div>
+          <div>
+            <div style={{fontSize:9,fontWeight:700,color:'#374151',textTransform:'uppercase',letterSpacing:'0.06em',marginBottom:2}}>Output</div>
+            <div style={{fontSize:11,color:'#374151',lineHeight:1.4}}>{agent.output}</div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const CANVAS_HEIGHT = 1360;
+
+function OrchestrationView({ selectedAgentId, setSelectedAgentId }) {
+  return (
+    <div style={{display:'flex',flex:1,overflow:'hidden',background:'white'}}>
+
+      {/* Left: canvas column */}
+      <div style={{flex:1,display:'flex',flexDirection:'column',overflow:'hidden'}}>
+
+        {/* Sub-header */}
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'0 20px',height:40,background:'white',borderBottom:'1px solid #E5E7EB',flexShrink:0}}>
+          <nav style={{display:'flex',alignItems:'center',gap:4,fontSize:11,color:'#6B7280',userSelect:'none'}}>
+            <span style={{cursor:'pointer'}}>Orchestration Engine</span>
+            <span style={{color:'#D1D5DB'}}>›</span>
+            <span style={{cursor:'pointer'}}>Workflows</span>
+            <span style={{color:'#D1D5DB'}}>›</span>
+            <span style={{color:'#111827',fontWeight:500}}>Transport Exception Resolution</span>
+          </nav>
+          <div style={{display:'flex',alignItems:'center',gap:8}}>
+            <label style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer',userSelect:'none'}}>
+              <div style={{position:'relative',width:36,height:20,background:'#111827',borderRadius:10}}>
+                <div style={{position:'absolute',right:2,top:2,width:16,height:16,background:'white',borderRadius:'50%',boxShadow:'0 1px 3px rgba(0,0,0,0.2)'}}/>
+              </div>
+              <span style={{fontSize:11,fontWeight:500,color:'#374151'}}>Active</span>
+            </label>
+            <button style={{border:'1px solid #E5E7EB',borderRadius:5,padding:'2px 10px',fontSize:11,color:'#6B7280',background:'white',cursor:'pointer'}}>Logs</button>
+          </div>
+        </div>
+
+        {/* Scrollable canvas */}
+        <div style={{flex:1,overflowY:'auto',overflowX:'auto',background:'#F8F9FA',position:'relative',
+          backgroundImage:'radial-gradient(circle, #D1D5DB 1px, transparent 1px)',
+          backgroundSize:'24px 24px'}}>
+
+
+          {/* Zoom controls — top-right */}
+          <div style={{position:'absolute',top:12,right:16,zIndex:20,display:'flex',gap:4}}>
+            {[
+              {label:'+', title:'Zoom in'},
+              {label:'−', title:'Zoom out'},
+              {label:<svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M1 4V1h3M8 1h3v3M11 8v3H8M4 11H1V8"/></svg>, title:'Fullscreen'},
+            ].map((btn,i) => (
+              <button key={i} title={btn.title} style={{
+                width:28,height:28,display:'flex',alignItems:'center',justifyContent:'center',
+                background:'white',border:'1px solid #E5E7EB',borderRadius:5,
+                fontSize:14,fontWeight:500,color:'#6B7280',cursor:'pointer',
+              }}>{btn.label}</button>
+            ))}
+          </div>
+
+          {/* Canvas — fixed width, horizontally centered */}
+          <div style={{position:'relative',width:CW,margin:'0 auto',paddingTop:24,paddingBottom:40,zIndex:1}}>
+
+            {/* SVG edges layer */}
+            <svg style={{position:'absolute',top:24,left:0,pointerEvents:'none'}} width={CW} height={CANVAS_HEIGHT}>
+              <FlowEdges/>
+            </svg>
+
+            {/* Node cards */}
+            <div style={{position:'relative',height:CANVAS_HEIGHT}}>
+              {FNODES.map(node => (
+                <FlowNode
+                  key={node.id}
+                  node={node}
+                  selected={selectedAgentId === node.id}
+                  onSelect={setSelectedAgentId}
+                />
+              ))}
+            </div>
+
+          </div>
+
+        </div>
+
+        {/* Legend — pinned footer, outside scroll */}
+        <div style={{flexShrink:0,background:'white',borderTop:'1px solid #F3F4F6',padding:'8px 24px',display:'flex',gap:20}}>
+          {[{c:'#7C3AED',l:'AI Agent'},{c:'#3B82F6',l:'Human in the Loop'},{c:'#6B7280',l:'System Action (autonomous)'}].map((x,i) => (
+            <div key={i} style={{display:'flex',alignItems:'center',gap:6}}>
+              <div style={{width:8,height:8,borderRadius:'50%',background:x.c}}/>
+              <span style={{fontSize:11,color:'#6B7280'}}>{x.l}</span>
+            </div>
+          ))}
+        </div>
+
+      </div>
+
+      {/* Right: Run log panel */}
+      <div style={{width:260,flexShrink:0,borderLeft:'1px solid #E5E7EB',display:'flex',flexDirection:'column',background:'white'}}>
+        <div style={{padding:'10px 14px 8px',borderBottom:'1px solid #F3F4F6',flexShrink:0}}>
+          <span style={{fontSize:11,fontWeight:600,color:'#111827',textTransform:'uppercase',letterSpacing:'0.06em'}}>Run Log</span>
+          <span style={{fontSize:10,color:'#9CA3AF',marginLeft:6}}>EX-2026-1847</span>
+        </div>
+        <div style={{flex:1,overflowY:'auto',padding:'8px 0'}}>
+          {RUN_LOG.map((entry, i) => {
+            const dotC = entry.status === 'complete' ? '#10B981'
+                       : entry.status === 'running'  ? '#3B82F6'
+                       : '#D1D5DB';
+            return (
+              <div key={i} style={{display:'flex',gap:10,padding:'6px 14px',alignItems:'flex-start'}}>
+                {/* Timeline spine */}
+                <div style={{display:'flex',flexDirection:'column',alignItems:'center',flexShrink:0,paddingTop:3}}>
+                  <div style={{width:8,height:8,borderRadius:'50%',background:dotC,flexShrink:0}}/>
+                  {i < RUN_LOG.length - 1 && (
+                    <div style={{width:1,flex:1,minHeight:14,background:'#E5E7EB',marginTop:2}}/>
+                  )}
+                </div>
+                <div style={{flex:1,minWidth:0}}>
+                  {entry.time && (
+                    <div style={{fontSize:9,color:'#9CA3AF',fontVariantNumeric:'tabular-nums',marginBottom:1}}>{entry.time}</div>
+                  )}
+                  <div style={{fontSize:11,color: entry.status === 'pending' ? '#9CA3AF' : '#374151',lineHeight:1.4}}>
+                    {entry.text}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+    </div>
+  );
+}
+
+
+// ── Overview (Transport KPIs) ─────────────────────────────────────
+
+const OVERVIEW_DATA = {
+  topKpis: [
+    { label:'Utilization',           value:'87.4%',  delta:'+1.8pp vs Mar',     up:true  },
+    { label:'On-Time Delivery',     value:'88.7%',  delta:'−3.3pp vs target',  up:false },
+    { label:'Total Transport Cost', value:'€65.6M', delta:'+2.8% vs Mar',     up:false },
+    { label:'Cost per Shipment',    value:'€154',   delta:'−€6 vs Mar',        up:true  },
+    { label:'Active Incidents',      value:'47',     delta:'−12 vs yesterday',  up:true  },
+    { label:'Avg Resolution Time',  value:'18 min', delta:'vs 4–6 hrs manual', up:true  },
+  ],
+  lanes: [
+    { lane:'MUC-FRA', shipments:68420, cost:10280000, otd:91, util:92, exceptions:18 },
+    { lane:'MUC-HAM', shipments:59840, cost:9140000,  otd:86, util:88, exceptions:24 },
+    { lane:'MUC-BER', shipments:47200, cost:7060000,  otd:89, util:85, exceptions:14 },
+    { lane:'MUC-VIE', shipments:38760, cost:5820000,  otd:93, util:91, exceptions:9  },
+    { lane:'MUC-ZRH', shipments:25340, cost:3960000,  otd:88, util:84, exceptions:11 },
+    { lane:'MUC-DUS', shipments:22180, cost:3340000,  otd:90, util:87, exceptions:8  },
+    { lane:'MUC-STU', shipments:19640, cost:2780000,  otd:94, util:90, exceptions:4  },
+    { lane:'MUC-CGN', shipments:18420, cost:2610000,  otd:87, util:83, exceptions:12 },
+    { lane:'MUC-NUE', shipments:16800, cost:2240000,  otd:95, util:93, exceptions:3  },
+    { lane:'MUC-LEJ', shipments:15960, cost:2190000,  otd:85, util:79, exceptions:16 },
+    { lane:'MUC-AMS', shipments:14280, cost:2480000,  otd:88, util:82, exceptions:9  },
+    { lane:'MUC-BRU', shipments:12640, cost:2210000,  otd:86, util:81, exceptions:11 },
+    { lane:'MUC-PRG', shipments:11820, cost:1740000,  otd:91, util:86, exceptions:6  },
+    { lane:'MUC-WAW', shipments:10440, cost:1680000,  otd:83, util:76, exceptions:19 },
+    { lane:'MUC-MIL', shipments:9860,  cost:1920000,  otd:89, util:84, exceptions:7  },
+    { lane:'MUC-LYO', shipments:8720,  cost:1640000,  otd:87, util:80, exceptions:8  },
+    { lane:'MUC-BCN', shipments:7640,  cost:1820000,  otd:84, util:78, exceptions:14 },
+    { lane:'MUC-BUD', shipments:6980,  cost:980000,   otd:92, util:88, exceptions:5  },
+    { lane:'MUC-BRN', shipments:6240,  cost:860000,   otd:93, util:87, exceptions:4  },
+    { lane:'MUC-GDN', shipments:5620,  cost:840000,   otd:81, util:74, exceptions:21 },
+  ],
+  carriers: [
+    { name:'AlphaLogistics GmbH',  shipments:84200, otd:94, util:96, exceptions:38,  costPerUnit:118 },
+    { name:'NordTrans GmbH',       shipments:68400, otd:89, util:88, exceptions:71,  costPerUnit:134 },
+    { name:'SpeedCargo AG',        shipments:52800, otd:91, util:91, exceptions:54,  costPerUnit:129 },
+    { name:'FlexTrans Europe',     shipments:34600, otd:79, util:74, exceptions:124, costPerUnit:156 },
+    { name:'DirectFreight AG',     shipments:29200, otd:82, util:78, exceptions:98,  costPerUnit:148 },
+    { name:'EuroFreight GmbH',     shipments:26800, otd:88, util:86, exceptions:62,  costPerUnit:138 },
+    { name:'RapidCargo EU',        shipments:22400, otd:86, util:83, exceptions:74,  costPerUnit:142 },
+    { name:'PanEuro Logistics',    shipments:18600, otd:90, util:89, exceptions:41,  costPerUnit:131 },
+    { name:'FastTrack Transport',  shipments:14200, otd:77, util:71, exceptions:148, costPerUnit:162 },
+    { name:'CentralFreight AG',    shipments:11800, otd:85, util:82, exceptions:83,  costPerUnit:144 },
+    { name:'ViaRail Express',      shipments:9400,  otd:92, util:90, exceptions:28,  costPerUnit:122 },
+    { name:'TransCargo Partners',  shipments:7600,  otd:80, util:75, exceptions:112, costPerUnit:158 },
+  ],
+  countries: [
+    { country:'Germany',        shipments:186420, costPerUnit:138, totalCost:'€25.7M', util:91, exceptions:82,  otd:91 },
+    { country:'France',         shipments:68420,  costPerUnit:144, totalCost:'€9.9M',  util:89, exceptions:41,  otd:89 },
+    { country:'Austria',        shipments:38760,  costPerUnit:131, totalCost:'€5.1M',  util:91, exceptions:18,  otd:93 },
+    { country:'Netherlands',    shipments:26920,  costPerUnit:152, totalCost:'€4.1M',  util:84, exceptions:28,  otd:87 },
+    { country:'Poland',         shipments:24060,  costPerUnit:128, totalCost:'€3.1M',  util:79, exceptions:54,  otd:83 },
+    { country:'Belgium',        shipments:19840,  costPerUnit:148, totalCost:'€2.9M',  util:83, exceptions:22,  otd:88 },
+    { country:'Switzerland',    shipments:17640,  costPerUnit:162, totalCost:'€2.9M',  util:87, exceptions:14,  otd:92 },
+    { country:'Czech Republic', shipments:14820,  costPerUnit:124, totalCost:'€1.8M',  util:82, exceptions:31,  otd:86 },
+    { country:'Hungary',        shipments:10960,  costPerUnit:119, totalCost:'€1.3M',  util:80, exceptions:19,  otd:88 },
+    { country:'Spain',          shipments:9640,   costPerUnit:168, totalCost:'€1.6M',  util:78, exceptions:24,  otd:84 },
+  ],
+  transportTypes: [
+    { type:'FTL Road',      shipments:248600, costPerUnit:124, totalCost:'€30.8M', util:93, exceptions:148, otd:91 },
+    { type:'LTL Road',      shipments:124800, costPerUnit:168, totalCost:'€21.0M', util:76, exceptions:186, otd:86 },
+    { type:'Rail Freight',  shipments:42400,  costPerUnit:98,  totalCost:'€4.2M',  util:88, exceptions:28,  otd:88 },
+    { type:'Air Express',   shipments:8600,   costPerUnit:680, totalCost:'€5.8M',  util:94, exceptions:12,  otd:97 },
+    { type:'Sea (Short)',   shipments:6200,   costPerUnit:214, totalCost:'€1.3M',  util:71, exceptions:8,   otd:79 },
+    { type:'Intermodal',    shipments:18600,  costPerUnit:142, totalCost:'€2.6M',  util:86, exceptions:41,  otd:90 },
+  ],
+  utilization: [
+    {w:'W14',v:82},{w:'W15',v:85},{w:'W16',v:88},
+    {w:'W17',v:84},{w:'W18',v:87},{w:'W19',v:90},
+  ],
+  shipmentStatus: [
+    {w:'W14', planning:0,    transit:740,   delivered:61800},
+    {w:'W15', planning:0,    transit:980,   delivered:63200},
+    {w:'W16', planning:0,    transit:1420,  delivered:64400},
+    {w:'W17', planning:160,  transit:3800,  delivered:59200},
+    {w:'W18', planning:2480, transit:13600, delivered:42400},
+    {w:'W19', planning:8200, transit:27400, delivered:19600},
+  ],
+};
+
+function CelonisBarChart({ title, yAxisLabel, xLabel, bars, yMax, yTicks, points=null, pointMax=null, pointLabel=null }) {
+  const progress = useChartProgress();
+  const rotateLabels = bars.length > 7;
+  const PAD_L = 36, PAD_T = 20, PAD_R = 44;
+  const PAD_B = 72;
+  const CHART_H = 140;
+  const CHART_W = 320;
+  const totalBars = bars.length;
+  const slot = CHART_W / totalBars;
+  const barW = Math.min(40, Math.max(10, slot * 0.55));
+  const chartW = CHART_W;
+  const svgW = PAD_L + chartW + PAD_R;
+  const svgH = PAD_T + CHART_H + PAD_B;
+
+  const barCx = (i) => PAD_L + i * slot + slot / 2;
+
+  return (
+    <div className="bg-white border border-gray-200 rounded-lg p-4 flex flex-col" style={{flex:1, minWidth:0}}>
+      <div className="text-sm font-semibold text-gray-900 mb-1">{title}</div>
+      <svg width="100%" viewBox={`0 0 ${svgW} ${svgH}`} preserveAspectRatio="xMidYMid meet" style={{display:'block'}}>
+        {/* Y left axis label */}
+        <text x={PAD_L - 4} y={PAD_T - 6} fontSize="8.5" fill="#374151" fontWeight="700" textAnchor="start">↑ {yAxisLabel}</text>
+        {/* Y gridlines + left labels */}
+        {yTicks.map((v, i) => {
+          const y = PAD_T + CHART_H - (v / yMax) * CHART_H;
+          return (
+            <g key={i}>
+              <line x1={PAD_L} y1={y} x2={PAD_L + chartW} y2={y} stroke={v === 0 ? '#E2E8F0' : '#F1F5F9'} strokeWidth={v === 0 ? 1.5 : 1}/>
+              <text x={PAD_L - 4} y={y + 3.5} fontSize="8" fill="#9CA3AF" textAnchor="end">{v >= 1000 ? (v/1000)+'K' : v}</text>
+            </g>
+          );
+        })}
+        {/* Bars */}
+        {bars.map((b, i) => {
+          const bh = Math.max(2, (b.value / yMax) * CHART_H) * progress;
+          const cx = barCx(i);
+          const by = PAD_T + CHART_H - bh;
+          return (
+            <g key={i}>
+              <rect x={cx - barW / 2} y={by} width={barW} height={bh} fill="#2563EB" rx="1.5"/>
+              {rotateLabels
+                ? <text x={cx} y={PAD_T + CHART_H + 8} fontSize="8" fill="#6B7280" textAnchor="end" transform={`rotate(-40, ${cx}, ${PAD_T + CHART_H + 8})`}>{b.label}</text>
+                : <text x={cx} y={PAD_T + CHART_H + 13} fontSize="8" fill="#6B7280" textAnchor="middle">{b.label}</text>
+              }
+            </g>
+          );
+        })}
+        {/* Secondary points overlay (right Y axis) */}
+        {points && pointMax && (
+          <g>
+            {/* Right Y axis ticks */}
+            {[0, 0.25, 0.5, 0.75, 1].map((pct, i) => {
+              const v = Math.round(pct * pointMax);
+              const y = PAD_T + CHART_H - pct * CHART_H;
+              return (
+                <text key={i} x={PAD_L + chartW + 6} y={y + 3.5} fontSize="8" fill="#16A34A" textAnchor="start">
+                  {v >= 1000 ? (v/1000)+'K' : v}
+                </text>
+              );
+            })}
+            {/* Right Y axis label */}
+            <text x={PAD_L + chartW + 6} y={PAD_T - 6} fontSize="8" fill="#16A34A" fontWeight="700" textAnchor="start">{pointLabel}</text>
+            {/* Connect dots with line */}
+            <polyline
+              points={points.map((p, i) => `${barCx(i)},${PAD_T + CHART_H - (p / pointMax) * CHART_H * progress}`).join(' ')}
+              fill="none" stroke="#16A34A" strokeWidth="1.5" strokeDasharray="3 2" opacity="0.7"
+            />
+            {/* Dots */}
+            {points.map((p, i) => {
+              const cy = PAD_T + CHART_H - (p / pointMax) * CHART_H * progress;
+              return (
+                <g key={i}>
+                  <circle cx={barCx(i)} cy={cy} r="3.5" fill="white" stroke="#16A34A" strokeWidth="1.5"/>
+                  <text x={barCx(i)} y={cy - 7} fontSize="7.5" fill="#16A34A" textAnchor="middle" fontWeight="600">
+                    {p >= 1000 ? (p/1000).toFixed(1)+'K' : p}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+        )}
+        {/* X axis label */}
+        <text x={PAD_L + chartW} y={PAD_T + CHART_H + PAD_B - 4} fontSize="8.5" fill="#374151" fontWeight="700" textAnchor="end">{xLabel} →</text>
+      </svg>
+      {/* Legend */}
+      {points && (
+        <div className="flex items-center gap-4 mt-1">
+          <div className="flex items-center gap-1.5 text-xs text-gray-500">
+            <div style={{width:10,height:10,background:'#2563EB',borderRadius:2}}/> {yAxisLabel}
+          </div>
+          <div className="flex items-center gap-1.5 text-xs" style={{color:'#16A34A'}}>
+            <svg width="16" height="10"><line x1="0" y1="5" x2="10" y2="5" stroke="#16A34A" strokeWidth="1.5" strokeDasharray="3 2"/><circle cx="13" cy="5" r="3" fill="white" stroke="#16A34A" strokeWidth="1.5"/></svg>
+            {pointLabel}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const FREIGHT_SHIPMENTS = Array.from({length: 120}, (_, i) => {
+  const carriers = ['AlphaLogistics GmbH','NordTrans GmbH','SpeedCargo AG','FlexTrans Europe','DirectFreight AG','EuroFreight GmbH'];
+  const lanes    = ['MUC-FRA','MUC-HAM','MUC-BER','MUC-VIE','MUC-ZRH','MUC-AMS','MUC-WAW'];
+  const types    = ['FTL Road','LTL Road','Rail Freight','Intermodal'];
+  const statuses = ['In Transit','Delivered','Planning','Delayed'];
+  const carrier  = carriers[i % carriers.length];
+  const lane     = lanes[i % lanes.length];
+  const type     = types[i % types.length];
+  const status   = statuses[i % statuses.length];
+  const weight   = 800 + (i * 137) % 14200;
+  const cost     = 280 + (i * 89) % 2800;
+  const otd      = status === 'Delivered' ? (i % 5 === 0 ? 'Late' : 'On Time') : '—';
+  const dd = String(1 + (i * 3) % 28).padStart(2,'0');
+  const mm = String(4 + (i % 2)).padStart(2,'0');
+  return {
+    id: `SHP-2026-${10000 + i}`,
+    carrier, lane, type, status, weight: weight + ' kg',
+    cost: '€' + cost.toLocaleString(),
+    otd,
+    departure: `${dd}.${mm}.2026`,
+    eta: status === 'Delivered' ? `${dd}.${mm}.2026` : `${String(Number(dd)+2 > 28 ? 1 : Number(dd)+2).padStart(2,'0')}.${mm}.2026`,
+    incidents: i % 7 === 0 ? 1 : 0,
+  };
+});
+
+function ShipmentStatusChart({ data }) {
+  const progress = useChartProgress();
+  const CHART_H = 120;
+  const PAD_L = 44, PAD_T = 20, PAD_R = 12, PAD_B = 36;
+  const SLOTS = data.length;
+  const Y_MAX = 50000;
+  const yTicks = [0, 10000, 20000, 30000, 40000, 50000];
+  const yLabels = ['0','10K','20K','30K','40K','50K'];
+  const COLORS = { planning: '#94A3B8', transit: '#2563EB', delivered: '#16A34A' };
+  const BAR_KEYS = ['planning', 'transit', 'delivered'];
+  const BAR_LABELS = ['Planning', 'In Transit', 'Delivered'];
+
+  return (
+    <div className="bg-white border border-gray-200 rounded-lg p-4 mt-5">
+      <div className="text-sm font-semibold text-gray-900 mb-1">Shipment Status by Week</div>
+      <svg width="100%" viewBox={`0 0 760 ${PAD_T + CHART_H + PAD_B}`} preserveAspectRatio="xMidYMid meet" style={{display:'block'}}>
+        {/* Y gridlines + labels */}
+        {yTicks.map((v, i) => {
+          const y = PAD_T + CHART_H - (v / Y_MAX) * CHART_H;
+          return (
+            <g key={i}>
+              <line x1={PAD_L} y1={y} x2={760 - PAD_R} y2={y} stroke={v === 0 ? '#E2E8F0' : '#F1F5F9'} strokeWidth={v === 0 ? 1.5 : 1}/>
+              <text x={PAD_L - 4} y={y + 3.5} fontSize="8" fill="#9CA3AF" textAnchor="end">{yLabels[i]}</text>
+            </g>
+          );
+        })}
+        {/* Bars */}
+        {data.map((d, si) => {
+          const chartW = 760 - PAD_L - PAD_R;
+          const slotW = chartW / SLOTS;
+          const groupW = slotW * 0.75;
+          const barW = groupW / BAR_KEYS.length;
+          const groupX = PAD_L + si * slotW + slotW / 2 - groupW / 2;
+          const cx = PAD_L + si * slotW + slotW / 2;
+          return (
+            <g key={si}>
+              {BAR_KEYS.map((key, ki) => {
+                const bh = Math.max(2, (d[key] / Y_MAX) * CHART_H) * progress;
+                const bx = groupX + ki * barW;
+                const by = PAD_T + CHART_H - bh;
+                return <rect key={ki} x={bx} y={by} width={barW - 1} height={bh} fill={COLORS[key]} rx="1.5"/>;
+              })}
+              <text x={cx} y={PAD_T + CHART_H + 13} fontSize="8" fill="#6B7280" textAnchor="middle">{d.w}</text>
+            </g>
+          );
+        })}
+      </svg>
+      {/* Legend */}
+      <div className="flex items-center gap-5 mt-1">
+        {BAR_KEYS.map((key, i) => (
+          <div key={key} className="flex items-center gap-1.5 text-xs text-gray-500">
+            <div style={{width:10, height:10, background:COLORS[key], borderRadius:2}}/>
+            {BAR_LABELS[i]}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function EngineConfigView({ resolvedIds = new Set() }) {
+  const od = OVERVIEW_DATA;
+  const [dimTab, setDimTab] = useState('lane');
+  const [dimPage, setDimPage] = useState(0);
+  const DIM_PAGE_SIZE = 8;
+  const [shipPage, setShipPage] = useState(0);
+  const SHIP_PAGE_SIZE = 10;
+
+  const liveOpenExceptions = KPI.openExceptions - resolvedIds.size;
+  const livePenaltyExposure = KPI.penaltyExposure - [...resolvedIds].reduce((sum, id) => {
+    const ex = EXCEPTIONS.find(e => e.id === id);
+    return sum + (ex ? ex.penaltyExposure : 0);
+  }, 0);
+
+  // Carrier OTD chart + shipments overlay
+  const carrierBars = od.carriers.map(c => ({ label: c.name.split(' ')[0], value: c.otd }));
+  const carrierPoints = od.carriers.map(c => c.shipments);
+  const carrierYMax = 100;
+  const carrierTicks = [0, 20, 40, 60, 80, 100];
+  const carrierPointMax = 90000;
+
+  // Utilization chart: % per week + shipments overlay
+  const utilBars = od.utilization.map(u => ({ label: u.w, value: u.v }));
+  const utilPoints = [61400, 64800, 69200, 63800, 66400, 71200];
+  const utilYMax = 100;
+  const utilTicks = [0, 20, 40, 60, 80, 100];
+
+  // Dimension table
+  const dimRows = dimTab === 'lane'
+    ? od.lanes.map(r => ({ dim: r.lane, shipments: r.shipments.toLocaleString(), util: r.util+'%', otd: r.otd+'%', costPerShipment: '€'+(r.cost/r.shipments).toFixed(0), totalCost: '€'+(r.cost/1e6).toFixed(1)+'M', exceptions: r.exceptions }))
+    : dimTab === 'carrier'
+    ? od.carriers.map(r => ({ dim: r.name, shipments: r.shipments.toLocaleString(), util: r.util+'%', otd: r.otd+'%', costPerShipment: '€'+r.costPerUnit+'/unit', totalCost: '€'+(r.shipments*r.costPerUnit/1e6).toFixed(1)+'M', exceptions: r.exceptions }))
+    : dimTab === 'country'
+    ? od.countries.map(r => ({ dim: r.country, shipments: r.shipments.toLocaleString(), util: r.util+'%', otd: r.otd+'%', costPerShipment: '€'+r.costPerUnit+'/unit', totalCost: r.totalCost, exceptions: r.exceptions }))
+    : od.transportTypes.map(r => ({ dim: r.type, shipments: r.shipments.toLocaleString(), util: r.util+'%', otd: r.otd+'%', costPerShipment: '€'+r.costPerUnit+'/unit', totalCost: r.totalCost, exceptions: r.exceptions }));
+
+  return (
+    <div className="flex-1 overflow-y-auto px-6 py-5">
+
+      {/* KPI strip */}
+      <div className="grid grid-cols-6 border border-gray-200 rounded-lg mb-5 overflow-hidden">
+        {od.topKpis.map((k, i) => {
+          const resolved = KPI.openExceptions - liveOpenExceptions;
+          const liveValue = i === 4 ? String(liveOpenExceptions) : k.value;
+          const liveDelta = i === 4
+            ? (resolved > 0 ? `−${resolved} resolved today` : k.delta)
+            : k.delta;
+          return (
+          <div key={i} className={`px-5 py-4 ${i < od.topKpis.length - 1 ? 'border-r border-gray-200' : ''}`}>
+            <div className="text-xs uppercase tracking-widest text-gray-400 mb-2 leading-tight">{k.label}</div>
+            <div className="text-3xl font-light text-gray-900 mb-1"><AnimatedKpiValue value={liveValue}/></div>
+            <div className={`text-xs ${k.up ? 'text-green-600' : 'text-red-500'}`}>{liveDelta}</div>
+          </div>
+          );
+        })}
+      </div>
+
+      {/* Two charts side by side */}
+      <div className="flex gap-5 mb-5">
+        <CelonisBarChart
+          title="Utilization — Weekly (%)"
+          yAxisLabel="Utilization %"
+          xLabel="Week"
+          bars={utilBars}
+          yMax={utilYMax}
+          yTicks={utilTicks}
+          points={utilPoints}
+          pointMax={75000}
+          pointLabel="Shipments"
+        />
+        <CelonisBarChart
+          title="Carrier On-Time Delivery Rate (%)"
+          yAxisLabel="OTD %"
+          xLabel="Carrier"
+          bars={carrierBars}
+          yMax={carrierYMax}
+          yTicks={carrierTicks}
+          points={carrierPoints}
+          pointMax={carrierPointMax}
+          pointLabel="Shipments"
+        />
+      </div>
+
+      {/* Shipment Status Chart */}
+      <ShipmentStatusChart data={od.shipmentStatus} />
+
+      {/* KPIs by Dimension */}
+      <div className="bg-white border border-gray-200 rounded-lg p-5 mt-5">
+        <div className="flex items-center justify-between mb-4">
+          <div>
+            <div className="text-sm font-semibold text-gray-900">KPIs by Dimension</div>
+            <div className="text-xs text-gray-400 mt-0.5">April 2026</div>
+          </div>
+          <div className="flex border border-gray-200 rounded overflow-hidden">
+            <button
+              onClick={() => { setDimTab('lane'); setDimPage(0); }}
+              className={`px-4 py-1.5 text-xs font-medium transition-colors ${dimTab === 'lane' ? 'bg-gray-900 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}
+            >Lane</button>
+            <button
+              onClick={() => { setDimTab('carrier'); setDimPage(0); }}
+              className={`px-4 py-1.5 text-xs font-medium transition-colors border-l border-gray-200 ${dimTab === 'carrier' ? 'bg-gray-900 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}
+            >Carrier</button>
+            <button
+              onClick={() => { setDimTab('country'); setDimPage(0); }}
+              className={`px-4 py-1.5 text-xs font-medium transition-colors border-l border-gray-200 ${dimTab === 'country' ? 'bg-gray-900 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}
+            >Country</button>
+            <button
+              onClick={() => { setDimTab('transport'); setDimPage(0); }}
+              className={`px-4 py-1.5 text-xs font-medium transition-colors border-l border-gray-200 ${dimTab === 'transport' ? 'bg-gray-900 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}
+            >Transport Type</button>
+          </div>
+        </div>
+
+        {/* Table header */}
+        <div className="grid text-xs font-semibold text-gray-500 border-b border-gray-200 pb-2 mb-1"
+          style={{gridTemplateColumns:'1.4fr 100px 90px 80px 110px 100px 80px'}}>
+          <span>{dimTab === 'lane' ? 'Lane' : dimTab === 'carrier' ? 'Carrier' : dimTab === 'country' ? 'Country' : 'Transport Type'}</span>
+          <span className="text-center">Shipments</span>
+          <span className="text-center">Utilization</span>
+          <span className="text-center">OTD</span>
+          <span className="text-center">Cost / Shipment</span>
+          <span className="text-center">Total Cost</span>
+          <span className="text-center">Incidents</span>
+        </div>
+
+        {/* Table rows */}
+        {dimRows.slice(dimPage * DIM_PAGE_SIZE, (dimPage + 1) * DIM_PAGE_SIZE).map((row, i) => (
+          <div key={i} className={`grid items-center py-2.5 ${i < DIM_PAGE_SIZE - 1 ? 'border-b border-gray-100' : ''}`}
+            style={{gridTemplateColumns:'1.4fr 100px 90px 80px 110px 100px 80px'}}>
+            <span className="text-sm font-medium text-gray-900">{row.dim}</span>
+            <span className="text-sm text-gray-700 text-center">{row.shipments}</span>
+            <span className={`text-sm text-center font-medium ${parseFloat(row.util) >= 90 ? 'text-green-600' : parseFloat(row.util) >= 80 ? 'text-amber-600' : 'text-red-500'}`}>{row.util}</span>
+            <span className={`text-sm text-center font-medium ${parseFloat(row.otd) >= 90 ? 'text-green-600' : parseFloat(row.otd) >= 85 ? 'text-amber-600' : 'text-red-500'}`}>{row.otd}</span>
+            <span className="text-sm text-gray-700 text-center">{row.costPerShipment}</span>
+            <span className="text-sm text-gray-700 text-center">{row.totalCost}</span>
+            <span className={`text-sm text-center font-medium ${Number(row.exceptions) > 10 ? 'text-red-500' : Number(row.exceptions) > 4 ? 'text-amber-600' : 'text-gray-700'}`}>{row.exceptions}</span>
+          </div>
+        ))}
+
+        {/* Dimension pagination */}
+        {dimRows.length > DIM_PAGE_SIZE && (
+          <div className="flex items-center justify-between pt-3 mt-1 border-t border-gray-100">
+            <span className="text-xs text-gray-400">
+              {dimPage * DIM_PAGE_SIZE + 1}–{Math.min((dimPage + 1) * DIM_PAGE_SIZE, dimRows.length)} of {dimRows.length}
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => setDimPage(p => p - 1)}
+                disabled={dimPage === 0}
+                className="px-3 py-1.5 text-xs rounded border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+              >← Prev</button>
+              {Array.from({length: Math.ceil(dimRows.length / DIM_PAGE_SIZE)}, (_, i) => (
+                <button key={i} onClick={() => setDimPage(i)}
+                  className={`w-7 h-7 text-xs rounded border transition-colors ${i === dimPage ? 'bg-gray-900 text-white border-gray-900' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}
+                >{i + 1}</button>
+              ))}
+              <button
+                onClick={() => setDimPage(p => p + 1)}
+                disabled={dimPage === Math.ceil(dimRows.length / DIM_PAGE_SIZE) - 1}
+                className="px-3 py-1.5 text-xs rounded border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+              >Next →</button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Freight Shipments Table */}
+      {(() => {
+        const STATUS_COLORS = {'In Transit':'text-blue-600','Delivered':'text-green-600','Planning':'text-gray-500','Delayed':'text-red-500'};
+        const totalShipPages = Math.ceil(FREIGHT_SHIPMENTS.length / SHIP_PAGE_SIZE);
+        const pageShipments = FREIGHT_SHIPMENTS.slice(shipPage * SHIP_PAGE_SIZE, (shipPage + 1) * SHIP_PAGE_SIZE);
+        return (
+          <div className="bg-white border border-gray-200 rounded-lg p-5 mt-5">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <div className="text-sm font-semibold text-gray-900">Freight Shipments</div>
+                <div className="text-xs text-gray-400 mt-0.5">April 2026 · {FREIGHT_SHIPMENTS.length} records</div>
+              </div>
+            </div>
+            {/* Table header */}
+            <div className="grid text-xs font-semibold text-gray-500 border-b border-gray-200 pb-2 mb-1"
+              style={{gridTemplateColumns:'1fr 90px 1.4fr 100px 90px 80px 70px 90px 90px 70px 70px'}}>
+              <span>Shipment ID</span>
+              <span className="text-center">Lane</span>
+              <span>Carrier</span>
+              <span className="text-center">Type</span>
+              <span className="text-center">Status</span>
+              <span className="text-center">Weight</span>
+              <span className="text-center">Cost</span>
+              <span className="text-center">Departure</span>
+              <span className="text-center">ETA</span>
+              <span className="text-center">OTD</span>
+              <span className="text-center">Incidents</span>
+            </div>
+            {/* Table rows */}
+            {pageShipments.map((row, i) => (
+              <div key={row.id} className={`grid items-center py-2.5 ${i < pageShipments.length - 1 ? 'border-b border-gray-100' : ''}`}
+                style={{gridTemplateColumns:'1fr 90px 1.4fr 100px 90px 80px 70px 90px 90px 70px 70px'}}>
+                <span className="text-xs font-mono text-gray-700">{row.id}</span>
+                <span className="text-sm text-gray-700 text-center">{row.lane}</span>
+                <span className="text-sm text-gray-700">{row.carrier}</span>
+                <span className="text-sm text-gray-700 text-center">{row.type}</span>
+                <span className={`text-sm text-center font-medium ${STATUS_COLORS[row.status]}`}>{row.status}</span>
+                <span className="text-sm text-gray-700 text-center">{row.weight}</span>
+                <span className="text-sm text-gray-700 text-center">{row.cost}</span>
+                <span className="text-sm text-gray-700 text-center">{row.departure}</span>
+                <span className="text-sm text-gray-700 text-center">{row.eta}</span>
+                <span className={`text-sm text-center font-medium ${row.otd === 'On Time' ? 'text-green-600' : row.otd === 'Late' ? 'text-red-500' : 'text-gray-400'}`}>{row.otd}</span>
+                <span className={`text-sm text-center font-bold ${row.incidents > 0 ? 'text-red-500' : 'text-gray-400'}`}>{row.incidents > 0 ? row.incidents : '—'}</span>
+              </div>
+            ))}
+            {/* Pagination */}
+            <div className="flex items-center justify-between pt-3 pb-1 mt-1 border-t border-gray-100">
+              <span className="text-xs text-gray-400">
+                {shipPage * SHIP_PAGE_SIZE + 1}–{Math.min((shipPage + 1) * SHIP_PAGE_SIZE, FREIGHT_SHIPMENTS.length)} of {FREIGHT_SHIPMENTS.length} shipments
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() => setShipPage(p => p - 1)}
+                  disabled={shipPage === 0}
+                  className="px-3 py-1.5 text-xs rounded border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                >← Prev</button>
+                {Array.from({length: totalShipPages}, (_, i) => (
+                  <button
+                    key={i}
+                    onClick={() => setShipPage(i)}
+                    className={`w-7 h-7 text-xs rounded border transition-colors ${i === shipPage ? 'bg-gray-900 text-white border-gray-900' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}
+                  >{i + 1}</button>
+                ))}
+                <button
+                  onClick={() => setShipPage(p => p + 1)}
+                  disabled={shipPage === totalShipPages - 1}
+                  className="px-3 py-1.5 text-xs rounded border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                >Next →</button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+    </div>
+  );
+}
+
+// ── Value Tracking View ──────────────────────────────────────────
+
+function ValueTrackingView() {
+  const vt = VALUE_TRACKING;
+  const od = OVERVIEW_DATA;
+  const totalDec = vt.outcomes.accepted + vt.outcomes.overridden + vt.outcomes.escalated;
+  const [dimTab, setDimTab] = useState('lane');
+
+  const months = vt.monthly;
+
+  // Value by dimension — deterministic per-row calc
+  const laneRows = od.lanes.map((l, i) => ({
+    dim: l.lane, exceptions: l.exceptions,
+    resolved: Math.round(l.exceptions * 0.91),
+    rate: Math.round(91 - (i % 4)) + '%',
+    avoided: '€' + (l.exceptions * 8600).toLocaleString(),
+    premium: '€' + (l.exceptions * 860).toLocaleString(),
+    net: '€' + (l.exceptions * 7740).toLocaleString(),
+    avgRes: (14 + (i % 7)) + ' min',
+  }));
+  const carrierRows = od.carriers.map((c, i) => ({
+    dim: c.name, exceptions: c.exceptions,
+    resolved: Math.round(c.exceptions * 0.89),
+    rate: Math.round(89 - (i % 5)) + '%',
+    avoided: '€' + (c.exceptions * 7200).toLocaleString(),
+    premium: '€' + (c.exceptions * 720).toLocaleString(),
+    net: '€' + (c.exceptions * 6480).toLocaleString(),
+    avgRes: (15 + (i % 6)) + ' min',
+  }));
+  const dimRows = dimTab === 'lane' ? laneRows : carrierRows;
+  const chartProgress = useChartProgress();
+
+  return (
+    <div className="flex-1 overflow-y-auto px-6 py-5">
+
+      {/* KPI strip — identical structure to Overview */}
+      <div className="grid grid-cols-6 border border-gray-200 rounded-lg mb-5 overflow-hidden">
+        {[
+          { label:'Penalty Avoided (Apr)', value:'€2.84M', delta:'+18% vs Mar',          up:true  },
+          { label:'Carrier Premium Paid',  value:'€218k',  delta:'+4.2% vs Mar',          up:false },
+          { label:'Net Saving',            value:'€2.62M', delta:'avoided minus premium', up:true  },
+          { label:'Exceptions Resolved',   value:'682',    delta:'Apr 2026',              up:true  },
+          { label:'Auto-Resolved',         value:'34%',    delta:'no human intervention', up:true  },
+          { label:'ROI on Orchestration',  value:'11.4×',  delta:'vs 3.2× last year',     up:true  },
+        ].map((k, i) => (
+          <div key={i} className={`px-5 py-4 ${i < 5 ? 'border-r border-gray-200' : ''}`}>
+            <div className="text-xs uppercase tracking-widest text-gray-400 mb-2 leading-tight">{k.label}</div>
+            <div className="text-3xl font-light text-gray-900 mb-1"><AnimatedKpiValue value={k.value}/></div>
+            <div className={`text-xs ${k.up ? 'text-green-600' : 'text-red-500'}`}>{k.delta}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Row 2: chart (flex-1) + outcomes (fixed 340px) */}
+      <div className="flex gap-5 mb-5">
+
+        {/* Monthly chart — responsive via ref */}
+        <div className="flex-1 bg-white border border-gray-200 rounded-lg p-5 min-w-0">
+          <div className="flex items-start justify-between mb-3">
+            <div>
+              <div className="text-sm font-semibold text-gray-900">Monthly Exception Resolution Value</div>
+              <div className="text-xs text-gray-400 mt-0.5">November 2025 – April 2026</div>
+            </div>
+            <span className="text-xs text-green-600 font-medium">↑ +23% YoY</span>
+          </div>
+          {(() => {
+            const chartRef = React.useRef(null);
+            const [svgW, setSvgW] = React.useState(480);
+            React.useEffect(() => {
+              if (chartRef.current) setSvgW(chartRef.current.offsetWidth);
+            }, []);
+            const PL=44, PR=46, PT=20, PB=32, CH=160;
+            const avoidMax=4000000;
+            // Scale costMax to actual data so line shows real variation
+            const costMax = Math.ceil(Math.max(...months.map(m=>m.cost)) / 50000) * 50000 * 1.2;
+            const costTicks = [0, costMax*0.25, costMax*0.5, costMax*0.75, costMax].map(v=>Math.round(v/1000)*1000);
+            const n=months.length;
+            const innerW = svgW - PL - PR;
+            const SLOT = innerW / n;
+            const BW = Math.max(18, Math.min(44, SLOT * 0.45));
+            const svgH = PT+CH+PB;
+            const costY = c => PT+CH-(c/costMax)*CH;
+            return (
+              <div ref={chartRef}>
+                <svg width={svgW} height={svgH} style={{display:'block'}}>
+                  {/* Left Y axis label */}
+                  <text x={11} y={PT+CH/2} fontSize="9" fill="#6B7280" fontFamily="Inter,sans-serif"
+                    textAnchor="middle" transform={`rotate(-90,11,${PT+CH/2})`}>↑ Penalty Avoided (€)</text>
+                  {/* Right Y axis label */}
+                  <text x={svgW-8} y={PT+CH/2} fontSize="9" fill="#16A34A" fontFamily="Inter,sans-serif"
+                    textAnchor="middle" transform={`rotate(90,${svgW-8},${PT+CH/2})`}>Premium Paid (€) ↑</text>
+                  {/* gridlines + left ticks */}
+                  {[0,1000000,2000000,3000000,4000000].map((v,i) => {
+                    const y = PT+CH-(v/avoidMax)*CH;
+                    return <g key={i}>
+                      <line x1={PL} y1={y} x2={svgW-PR} y2={y} stroke="#F1F5F9" strokeWidth="1"/>
+                      <text x={PL-5} y={y+4} fontSize="9" fill="#9CA3AF" textAnchor="end" fontFamily="Inter,sans-serif">
+                        {v===0?'0':(v/1000000)+'M'}
+                      </text>
+                    </g>;
+                  })}
+                  {/* right Y ticks */}
+                  {costTicks.map((v,i) => {
+                    const y = costY(v);
+                    return <text key={i} x={svgW-PR+4} y={y+4} fontSize="9" fill="#16A34A" textAnchor="start" fontFamily="Inter,sans-serif">
+                      {v===0?'0':(v/1000).toFixed(0)+'k'}
+                    </text>;
+                  })}
+                  {/* bars */}
+                  {months.map((m,mi) => {
+                    const cx = PL + mi*SLOT + SLOT/2;
+                    const ah = (m.avoided/avoidMax)*CH * chartProgress;
+                    return <rect key={mi} x={cx-BW/2} y={PT+CH-ah} width={BW} height={ah} fill="#2563EB" rx="2"/>;
+                  })}
+                  {/* premium overlay — scaled to right axis */}
+                  {months.map((m,mi) => {
+                    const cx = PL + mi*SLOT + SLOT/2;
+                    const rawPy = costY(m.cost);
+                    const py = PT + CH - (PT + CH - rawPy) * chartProgress;
+                    const next = months[mi+1];
+                    return <g key={mi}>
+                      {next && <line x1={cx} y1={py} x2={PL+(mi+1)*SLOT+SLOT/2} y2={costY(next.cost)}
+                        stroke="#16A34A" strokeWidth="1.5" strokeDasharray="3 2"/>}
+                      <circle cx={cx} cy={py} r="3" fill="white" stroke="#16A34A" strokeWidth="1.5"/>
+                    </g>;
+                  })}
+                  {/* x labels */}
+                  {months.map((m,mi) => {
+                    const cx = PL + mi*SLOT + SLOT/2;
+                    return <text key={mi} x={cx} y={PT+CH+20} fontSize="9" fill="#9CA3AF" textAnchor="middle" fontFamily="Inter,sans-serif">{m.month}</text>;
+                  })}
+                  <text x={svgW-PR} y={PT+CH+20} fontSize="9" fill="#374151" fontWeight="600" textAnchor="end" fontFamily="Inter,sans-serif">Month →</text>
+                </svg>
+              </div>
+            );
+          })()}
+          <div className="flex items-center gap-4 mt-2">
+            <div className="flex items-center gap-1.5 text-xs text-gray-500"><div style={{width:10,height:10,background:'#2563EB',borderRadius:2}}/> Penalty Avoided</div>
+            <div className="flex items-center gap-1.5 text-xs text-gray-500">
+              <svg width="18" height="10"><line x1="0" y1="5" x2="11" y2="5" stroke="#16A34A" strokeWidth="1.5" strokeDasharray="3 2"/><circle cx="15" cy="5" r="2.5" fill="white" stroke="#16A34A" strokeWidth="1.5"/></svg>
+              Carrier Premium Paid
+            </div>
+          </div>
+        </div>
+
+        {/* Exception outcomes */}
+        <div className="bg-white border border-gray-200 rounded-lg p-5" style={{width:340}}>
+          <div className="text-sm font-semibold text-gray-900 mb-0.5">Exception Outcomes</div>
+          <div className="text-xs text-gray-400 mb-4">April 2026 · {totalDec.toLocaleString()} decisions</div>
+          {[
+            { val:vt.outcomes.accepted,   pct:Math.round(vt.outcomes.accepted/totalDec*100),   label:'Accepted',   bar:'#16A34A', txt:'text-green-600' },
+            { val:vt.outcomes.overridden, pct:Math.round(vt.outcomes.overridden/totalDec*100), label:'Overridden', bar:'#D97706', txt:'text-amber-600' },
+            { val:vt.outcomes.escalated,  pct:Math.round(vt.outcomes.escalated/totalDec*100),  label:'Escalated',  bar:'#9CA3AF', txt:'text-gray-400'  },
+          ].map((item, i) => (
+            <div key={i} className="mb-3">
+              <div className="flex items-baseline justify-between mb-1.5">
+                <span className="text-xs uppercase tracking-widest text-gray-400">{item.label}</span>
+                <span className={`text-sm font-medium ${item.txt}`}>{item.val.toLocaleString()} <span className="text-xs text-gray-400">({item.pct}%)</span></span>
+              </div>
+              <div className="bg-gray-100 rounded-full h-1.5 overflow-hidden">
+                <div className="h-full rounded-full" style={{width:item.pct+'%', background:item.bar}}/>
+              </div>
+            </div>
+          ))}
+          <div className="border-t border-gray-100 mt-4 pt-3">
+            <div className="grid text-xs font-semibold text-gray-500 pb-2 border-b border-gray-100"
+              style={{gridTemplateColumns:'1fr 52px 52px 52px'}}>
+              <span>Type</span>
+              <span className="text-center">Accept</span>
+              <span className="text-center">Override</span>
+              <span className="text-center">Escalate</span>
+            </div>
+            {Object.entries(DECISION_INTEL_BY_TYPE).map(([type, d], i, arr) => (
+              <div key={i} className={`grid items-center py-2 ${i < arr.length-1 ? 'border-b border-gray-100' : ''}`}
+                style={{gridTemplateColumns:'1fr 52px 52px 52px'}}>
+                <span className="text-xs text-gray-700">{type}</span>
+                <span className="text-xs text-green-600 font-medium text-center">{d.outcomes.accepted}</span>
+                <span className="text-xs text-amber-600 font-medium text-center">{d.outcomes.overridden}</span>
+                <span className="text-xs text-gray-400 font-medium text-center">{d.outcomes.escalated}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Row 3: Value by Dimension — full width, like Overview KPIs by Dimension */}
+      <div className="bg-white border border-gray-200 rounded-lg p-5">
+        <div className="flex items-center justify-between mb-4">
+          <div>
+            <div className="text-sm font-semibold text-gray-900">Value by Dimension</div>
+            <div className="text-xs text-gray-400 mt-0.5">April 2026</div>
+          </div>
+          <div className="flex border border-gray-200 rounded overflow-hidden">
+            <button onClick={() => setDimTab('lane')}
+              className={`px-4 py-1.5 text-xs font-medium transition-colors ${dimTab==='lane' ? 'bg-gray-900 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}>
+              Lane</button>
+            <button onClick={() => setDimTab('carrier')}
+              className={`px-4 py-1.5 text-xs font-medium transition-colors border-l border-gray-200 ${dimTab==='carrier' ? 'bg-gray-900 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'}`}>
+              Carrier</button>
+          </div>
+        </div>
+        <div className="grid text-xs font-semibold text-gray-500 border-b border-gray-200 pb-2 mb-1"
+          style={{gridTemplateColumns:'1.2fr 70px 70px 60px 110px 100px 100px 80px'}}>
+          <span>{dimTab==='lane' ? 'Lane' : 'Carrier'}</span>
+          <span className="text-center">Exceptions</span>
+          <span className="text-center">Resolved</span>
+          <span className="text-center">Rate</span>
+          <span className="text-center">Penalty Avoided</span>
+          <span className="text-center">Premium Paid</span>
+          <span className="text-center">Net Saving</span>
+          <span className="text-center">Avg Res.</span>
+        </div>
+        {dimRows.map((row, i) => (
+          <div key={i} className={`grid items-center py-2.5 ${i < dimRows.length-1 ? 'border-b border-gray-100' : ''}`}
+            style={{gridTemplateColumns:'1.2fr 70px 70px 60px 110px 100px 100px 80px'}}>
+            <span className="text-sm font-medium text-gray-900">{row.dim}</span>
+            <span className="text-sm text-gray-700 text-center">{row.exceptions}</span>
+            <span className="text-sm text-gray-700 text-center">{row.resolved}</span>
+            <span className={`text-sm text-center font-medium ${parseInt(row.rate)>=90?'text-green-600':parseInt(row.rate)>=80?'text-amber-600':'text-red-500'}`}>{row.rate}</span>
+            <span className="text-sm text-green-600 font-medium text-center">{row.avoided}</span>
+            <span className="text-sm text-gray-500 text-center">{row.premium}</span>
+            <span className="text-sm text-green-600 font-medium text-center">{row.net}</span>
+            <span className="text-sm text-gray-500 text-center">{row.avgRes}</span>
+          </div>
+        ))}
+      </div>
+
+    </div>
+  );
+}
+
+
+// ── Chrome ────────────────────────────────────────────────────────
+
+function TopBar() {
+  return (
+    <div className="bg-white border-b border-gray-200 flex items-center justify-between px-4 gap-4"
+      style={{ position:'fixed', top:0, left:0, right:0, height:48, zIndex:100 }}>
+      <div className="flex items-center gap-2.5 min-w-0 flex-shrink-0">
+        <div className="w-7 h-7 rounded-full flex items-center justify-center flex-shrink-0" style={{ background:'#1B2A4A' }}>
+          <span className="text-white text-xs font-bold select-none">C</span>
+        </div>
+        <span className="text-xs text-gray-500 whitespace-nowrap">
+          Studio
+          <span className="mx-1.5 text-gray-300">›</span>
+          Anand_Apollo
+          <span className="mx-1.5 text-gray-300">›</span>
+          <span className="text-gray-800 font-medium">Transport Orchestration</span>
+          <span className="ml-1 text-gray-400" style={{ fontSize:10 }}>▾</span>
+          <span className="ml-2 text-gray-400 cursor-pointer hover:text-yellow-500 transition-colors">☆</span>
+        </span>
+      </div>
+      <div className="flex items-center gap-1.5 flex-shrink-0">
+        <div className="flex items-center gap-1.5 bg-gray-50 border border-gray-200 rounded-md px-2.5 h-7 text-gray-400 mr-1">
+          <IcoSearch size={13} />
+          <input className="text-xs bg-transparent outline-none w-28 text-gray-600 placeholder-gray-400" placeholder="Search..." />
+        </div>
+        <button className="w-7 h-7 flex items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-600 transition-colors"><IcoBell size={15} /></button>
+        <button className="w-7 h-7 flex items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-600 transition-colors"><IcoHelpCircle size={15} /></button>
+        <div className="w-px h-5 bg-gray-200 mx-0.5" />
+        <button className="h-7 px-3 text-xs font-medium text-white bg-gray-900 hover:bg-gray-700 rounded-md transition-colors">Create version</button>
+        <button className="h-7 px-3 text-xs font-medium text-white rounded-md transition-colors hover:opacity-90" style={{ background:'#1E293B' }}>Deploy</button>
+      </div>
+    </div>
+  );
+}
+
+function IconStrip() {
+  const topIcons = [
+    { icon:<IcoLayoutGrid size={16}/>, active:true },
+    { icon:<IcoGitBranch size={16}/> },
+    { icon:<IcoGift size={16}/> },
+    { icon:<IcoSliders size={16}/> },
+  ];
+  return (
+    <div className="flex flex-col items-center"
+      style={{ position:'fixed', top:48, left:0, width:40, height:'calc(100vh - 48px)', backgroundColor:'#1B2A4A', zIndex:90 }}>
+      <div className="flex flex-col items-center gap-0.5 pt-2 flex-1">
+        {topIcons.map((item, i) => (
+          <button key={i} className={`w-8 h-8 flex items-center justify-center rounded-md text-white transition-colors ${item.active ? 'bg-white/20' : 'opacity-50 hover:opacity-90 hover:bg-white/10'}`}>
+            {item.icon}
+          </button>
+        ))}
+      </div>
+      <div className="flex flex-col items-center gap-1 pb-3">
+        <button className="w-8 h-8 flex items-center justify-center rounded-md text-white opacity-50 hover:opacity-90 hover:bg-white/10 transition-colors"><IcoSearch size={16} /></button>
+        <button className="w-8 h-8 flex items-center justify-center rounded-md text-white opacity-50 hover:opacity-90 hover:bg-white/10 transition-colors"><IcoHelpCircle size={16} /></button>
+        <div className="w-7 h-7 rounded-full bg-gray-700 hover:bg-gray-600 flex items-center justify-center text-white text-xs font-bold cursor-pointer transition-colors mt-1 select-none">A</div>
+      </div>
+    </div>
+  );
+}
+
+function AssetPanel({ activeView, setActiveView }) {
+  return (
+    <div className="bg-white border-r border-gray-200 flex flex-col"
+      style={{ position:'fixed', top:48, left:40, width:220, height:'calc(100vh - 48px)', zIndex:90, overflowY:'auto' }}>
+      <div className="border-b border-gray-100 px-3 py-2 flex-shrink-0">
+        <input className="w-full text-xs text-gray-600 bg-transparent outline-none placeholder-gray-400" placeholder="Search assets..." />
+      </div>
+      <div className="flex items-center gap-1.5 px-3 py-2 border-b border-gray-100 flex-shrink-0">
+        <button className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-gray-900 text-white leading-5 select-none">All (4)</button>
+        <button className="text-[11px] font-medium px-2.5 py-0.5 rounded-full text-gray-500 hover:bg-gray-100 leading-5 transition-colors select-none">View</button>
+        <button className="text-[11px] font-medium px-2 py-0.5 rounded-full text-gray-500 hover:bg-gray-100 leading-5 transition-colors select-none">···</button>
+      </div>
+      <div className="flex-1">
+        {ASSET_ITEMS.map(item => {
+          const active = activeView === item.key;
+          return (
+            <div key={item.key} onClick={() => setActiveView(item.key)} style={{ height:32 }}
+              className={`flex items-center gap-2 px-3 cursor-pointer select-none text-xs transition-colors ${active ? 'border-l-2 border-gray-900 text-gray-900 font-semibold' : 'border-l-2 border-transparent text-gray-700 hover:bg-gray-50'}`}>
+              <div className="flex-shrink-0" style={{ width:16, height:16, borderRadius:3, background:'#F3F4F6', border:'1px solid #D1D5DB', display:'flex', alignItems:'center', justifyContent:'center' }}>
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                  <rect x="0.6" y="0.6" width="10.8" height="10.8" rx="1.2" stroke="#1E3A5F" strokeWidth="1"/>
+                  <line x1="0.6" y1="3.6" x2="11.4" y2="3.6" stroke="#1E3A5F" strokeWidth="0.9"/>
+                  <line x1="6.6" y1="3.6" x2="6.6" y2="11.4" stroke="#1E3A5F" strokeWidth="0.9"/>
+                  <line x1="1.5" y1="5.8" x2="5.7" y2="5.8" stroke="#1E3A5F" strokeWidth="0.8"/>
+                  <line x1="1.5" y1="7.6" x2="5.7" y2="7.6" stroke="#1E3A5F" strokeWidth="0.8"/>
+                  <line x1="1.5" y1="9.4" x2="5.7" y2="9.4" stroke="#1E3A5F" strokeWidth="0.8"/>
+                  <rect x="7.4" y="9" width="1" height="2" fill="#1E3A5F" rx="0.2"/>
+                  <rect x="8.9" y="7.4" width="1" height="3.6" fill="#1E3A5F" rx="0.2"/>
+                  <rect x="10.2" y="5.6" width="0.8" height="5.4" fill="#1E3A5F" rx="0.2"/>
+                </svg>
+              </div>
+              <span className="truncate">{item.label}</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function MainContent({ activeView, state }) {
+  const title = VIEW_LABELS[activeView] || '';
+  const { expandedCardId, setExpandedCardId, resolvedIds, setResolvedIds, resolvedToday, setResolvedToday, setShowToast, setToastEx } = state;
+
+  return (
+    <div className="bg-white flex flex-col"
+      style={{ position:'fixed', top:48, left:260, right:0, bottom:0 }}>
+      {/* Content header */}
+      <div className="bg-white border-b border-gray-200 flex items-center justify-between px-6 flex-shrink-0" style={{ height:48 }}>
+        <span className="text-base font-semibold text-gray-900">{title}</span>
+        <div className="flex items-center gap-0.5 text-gray-400">
+          <button className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-100 hover:text-gray-600 transition-colors"><IcoBookmark size={15} /></button>
+          <button className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-100 hover:text-gray-600 transition-colors"><IcoShare size={15} /></button>
+          <button className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-100 hover:text-gray-600 transition-colors"><IcoLayoutGrid size={15} /></button>
+          <button className="w-7 h-7 flex items-center justify-center rounded hover:bg-gray-100 hover:text-gray-600 transition-colors"><IcoSettings size={15} /></button>
+        </div>
+      </div>
+
+      {/* Routed content */}
+      {activeView === 'exceptions' && (
+        <ExceptionView
+          expandedCardId={expandedCardId}
+          setExpandedCardId={setExpandedCardId}
+          resolvedIds={resolvedIds}
+          setResolvedIds={setResolvedIds}
+          resolvedToday={resolvedToday}
+          setResolvedToday={setResolvedToday}
+          setShowToast={setShowToast}
+          setToastEx={setToastEx}
+          whyOpen={state.whyOpen}
+        />
+      )}
+      {activeView === 'orchestration' && (
+        <OrchestrationView
+          selectedAgentId={state.selectedAgentId}
+          setSelectedAgentId={state.setSelectedAgentId}
+        />
+      )}
+      {activeView === 'config' && <EngineConfigView resolvedIds={resolvedIds}/>}
+      {activeView === 'valuetracking' && <ValueTrackingView/>}
+    </div>
+  );
+}
+
+// ── App ───────────────────────────────────────────────────────────
+
+function App() {
+  const [activeView,      setActiveView]      = useState('config');
+  const [expandedCardId,  setExpandedCardId]  = useState('EX-2026-1847');
+  const [whyOpen,         setWhyOpen]         = useState(false);
+  const [selectedAgentId, setSelectedAgentId] = useState(null);
+  const [resolvedIds,     setResolvedIds]     = useState(new Set());
+  const [resolvedToday,   setResolvedToday]   = useState(0);
+  const [showToast,       setShowToast]       = useState(false);
+  const [toastEx,         setToastEx]         = useState(null);
+
+  const sharedState = {
+    expandedCardId, setExpandedCardId,
+    whyOpen, setWhyOpen,
+    selectedAgentId, setSelectedAgentId,
+    resolvedIds, setResolvedIds,
+    resolvedToday, setResolvedToday,
+    showToast, setShowToast,
+    setToastEx,
+  };
+
+  return (
+    <>
+      <TopBar />
+      <IconStrip />
+      <AssetPanel activeView={activeView} setActiveView={setActiveView} />
+      <MainContent activeView={activeView} state={sharedState} />
+      <Toast show={showToast} onDismiss={() => setShowToast(false)} ex={toastEx} />
+    </>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
